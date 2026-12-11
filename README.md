@@ -24,15 +24,15 @@ YummyWatch — приложение для просмотра аниме из к
 
 Готовые установщики находятся в [GitHub Releases](https://github.com/vicimpa/yummywatch/releases/latest). Токен приложения уже включён: свой API-ключ для обычного использования не нужен. Node.js и Rust для установки не нужны.
 
-| Платформа  | Архитектура               | Пакеты                              |
-| ---------- | ------------------------- | ----------------------------------- |
-| macOS 12+  | Apple Silicon (ARM64)     | отдельный `.dmg`                    |
-| macOS 12+  | Intel (x86_64)            | отдельный `.dmg`                    |
-| Windows    | x64                       | `.exe` (NSIS), `.msi`               |
-| Linux      | x86_64                    | `.deb`, `.rpm`, `.AppImage`         |
-| Arch Linux | x86_64                    | `.pkg.tar.zst` для pacman           |
-| Android 7+ | ARM64, ARMv7, x86_64      | `YummyWatch-<версия>-Android.apk`   |
-| Android TV | ARM64, ARMv7, x86_64, x86 | [APK через ADB](docs/android-tv.md) |
+| Платформа  | Архитектура           | Пакеты                                        |
+| ---------- | --------------------- | --------------------------------------------- |
+| macOS 12+  | Apple Silicon (ARM64) | отдельный `.dmg`                              |
+| macOS 12+  | Intel (x86_64)        | отдельный `.dmg`                              |
+| Windows    | x64                   | `.exe` (NSIS), `.msi`                         |
+| Linux      | x86_64                | `.deb`, `.rpm`, `.AppImage`                   |
+| Arch Linux | x86_64                | `.pkg.tar.zst` для pacman                     |
+| Android 7+ | ARM64 (ARMv8), ARMv7  | отдельные APK для `arm64-v8a` и `armeabi-v7a` |
+| Android TV | ARM64, ARMv7, x86     | [APK через ADB](docs/android-tv.md)           |
 
 Windows и Linux воспроизводят видео через libmpv. Windows-установщики включают DLL. Linux-бинарник собирается на Ubuntu 24.04. AppImage включает libmpv, а DEB, RPM и Arch используют библиотеку дистрибутива. Пакет Arch собирается через `makepkg` и проверяется установкой в актуальном Arch Linux.
 
@@ -50,7 +50,7 @@ nix build
 
 Пакеты macOS и Windows поставляются без сертификатов Apple Developer ID и Windows Authenticode. Контрольные суммы установщиков находятся в `SHA256SUMS.txt`.
 
-Для телефона или планшета скачай файл `YummyWatch-<версия>-Android.apk` из GitHub Releases и открой его на устройстве. Если Android запросит разрешение на установку из этого источника, выдай его приложению, из которого открываешь APK. Для iOS в релизе есть IPA без подписи. Для установки на обычный iPhone потребуется подпись. [GitHub Releases](https://github.com/vicimpa/yummywatch/releases)
+Для телефона или планшета скачай APK своей архитектуры из GitHub Releases. Для 64-битного Android на ARM выбери `YummyWatch-<версия>-Android-arm64-v8a.apk`, для 32-битного — `YummyWatch-<версия>-Android-armeabi-v7a.apk`. Если Android запросит разрешение на установку из этого источника, выдай его приложению, из которого открываешь APK. Для iOS в релизе есть IPA без подписи. Для установки на обычный iPhone потребуется подпись. [GitHub Releases](https://github.com/vicimpa/yummywatch/releases)
 
 ### Серое окно при запуске на Linux
 
@@ -164,7 +164,7 @@ npm run dev:ios
 
 Android требует JDK, SDK/NDK и Rust targets. iOS — macOS, Xcode, CocoaPods и Apple development team. Сгенерированные проекты создаются закреплённой в lockfile версией Tauri CLI и не хранятся в Git. Подробности — в [инструкции по сборке и релизам](docs/releases.md).
 
-На Android TV включается облегчённый режим с управлением пультом и отключёнными анимациями. `npm run build:android:tv` собирает отдельные APK для `arm64-v8a`, `armeabi-v7a`, `x86_64` и `x86`. Чтобы собрать один APK, передай ABI, например `npm run build:android:tv -- armeabi-v7a`. Для подписи используй переменные из [инструкции по релизам](docs/releases.md). [Установка на телевизор через ADB](docs/android-tv.md)
+На Android TV включается облегчённый режим с управлением пультом и отключёнными анимациями. `npm run build:android:tv` собирает отдельные APK для `arm64-v8a`, `armeabi-v7a` и `x86`. Чтобы собрать один APK, передай ABI, например `npm run build:android:tv -- armeabi-v7a`. Для подписи используй переменные из [инструкции по релизам](docs/releases.md). [Установка на телевизор через ADB](docs/android-tv.md)
 
 В настройках нашего плеера на macOS, Windows, Linux и Android можно выбрать EWA Lanczos, AMD FSR, Anime4K или FSRCNNX и настроить резкость. Версия для iOS использует бикубический апскейл на совместимых потоках. На Android TV обработка изображения отключена.
 

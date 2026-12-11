@@ -8,7 +8,7 @@ const tools = process.env.ANDROID_BUILD_TOOLS;
 if (!tools) throw new Error('Set ANDROID_BUILD_TOOLS to the Android SDK build-tools directory');
 
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
-const expectedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
+const expectedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86'];
 const packages = new Map();
 const run = (command, ...args) =>
   execFileSync(command, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trim();
@@ -32,7 +32,7 @@ for (const entry of await readdir(root, { recursive: true, withFileTypes: true }
   if (abis.size !== 1) continue;
 
   const [abi] = abis;
-  if (!expectedAbis.includes(abi)) continue;
+  if (!expectedAbis.includes(abi)) throw new Error(`Unexpected Android TV ABI ${abi} in ${path}`);
   if (packages.has(abi)) throw new Error(`Multiple release APKs for ${abi}`);
   for (const library of ['libyummywatch_lib.so', 'libmpv.so', 'libavcodec.so']) {
     if (!contents.has(`lib/${abi}/${library}`)) throw new Error(`${path} is missing ${library}`);

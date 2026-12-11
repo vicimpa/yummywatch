@@ -8,10 +8,14 @@ on:
         description: Also build a signed iOS package
         type: boolean
         default: false
+      android_apks_tag:
+        description: Add smaller Android phone APKs to this published tag
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.android_apks_tag || github.ref_name }}
   cancel-in-progress: false
 jobs:
   validate:
@@ -19,18 +23,28 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.android_apks_tag != '' && format('refs/tags/{0}', inputs.android_apks_tag) || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Require a version tag
+      - name: Verify the release target
         env:
           REF_TYPE: ${{ github.ref_type }}
-        run: test "$REF_TYPE" = tag
+          ANDROID_TAG: ${{ inputs.android_apks_tag }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ -n "$ANDROID_TAG" ]]; then
+            test "$(gh release view "$ANDROID_TAG" --json isDraft --jq .isDraft)" = false
+          else
+            test "$REF_TYPE" = tag
+          fi
       - run: npm ci
       - run: node scripts/check-release.mjs
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.android_apks_tag || github.ref_name }}
       - run: npm test
   builds:
     needs: validate
@@ -38,9 +52,10 @@ jobs:
     with:
       release: true
       mobile: true
-      ios: true
+      ios: ${{ inputs.android_apks_tag == '' }}
       ios_sign: ${{ inputs.include_ios || false }}
-      android_tv: true
+      android_tv: ${{ inputs.android_apks_tag == '' }}
+      android_apks_tag: ${{ inputs.android_apks_tag || '' }}
     secrets: inherit
   publish:
     needs: builds
@@ -56,6 +71,7 @@ jobs:
           merge-multiple: true
           path: release-assets
       - name: Verify and publish all installers
+        if: inputs.android_apks_tag == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -73,3 +89,20 @@ jobs:
           fi
           gh release upload "$TAG" ./* --clobber
           gh release edit "$TAG" --draft=false
+      - name: Add verified phone APKs to the published release
+        if: inputs.android_apks_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.android_apks_tag }}
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum --check android-SHA256SUMS.txt
+          mkdir "$RUNNER_TEMP/previous-checksums"
+          gh release download "$TAG" --pattern android-SHA256SUMS.txt --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP/previous-checksums"
+          mv android-SHA256SUMS.txt "$RUNNER_TEMP/new-apks.txt"
+          for sums in android-SHA256SUMS.txt SHA256SUMS.txt; do
+            awk 'NR == FNR { names[$2]; print; next } !($2 in names)' \
+              "$RUNNER_TEMP/new-apks.txt" "$RUNNER_TEMP/previous-checksums/$sums" > "$sums"
+          done
+          gh release upload "$TAG" ./*.apk android-SHA256SUMS.txt SHA256SUMS.txt --clobber

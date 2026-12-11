@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 const targets = {
   'arm64-v8a': 'aarch64',
   'armeabi-v7a': 'armv7',
-  x86_64: 'x86_64',
   x86: 'i686',
 };
 const requested = process.argv.slice(2);

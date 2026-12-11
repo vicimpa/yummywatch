@@ -28,7 +28,6 @@ adb shell getprop ro.product.cpu.abilist
 | ---------------- | ---------------------------- |
 | `arm64-v8a`      | `-AndroidTV-arm64-v8a.apk`   |
 | `armeabi-v7a`    | `-AndroidTV-armeabi-v7a.apk` |
-| `x86_64`         | `-AndroidTV-x86_64.apk`      |
 | `x86`            | `-AndroidTV-x86.apk`         |
 
 ## Установи и запусти

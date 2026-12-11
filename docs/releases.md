@@ -6,15 +6,15 @@
 
 `.github/workflows/ci.yml` запускается для pull requests и push в main/master/develop. Проверяет версии, TypeScript, Vitest и реальные компоненты в Chromium/WebKit на 320×568, 390×844, 430×932, 844×390 и 1280×820. Затем reusable workflow `build.yml` собирает пакеты и запускает Rust-тесты на desktop-платформах. Установщики хранятся как Actions artifacts 14 дней, снимки мобильных раскладок — 7 дней.
 
-| Платформа           | CI                                         | Release                                                                   |
-| ------------------- | ------------------------------------------ | ------------------------------------------------------------------------- |
-| macOS Apple Silicon | DMG для aarch64                            | Тот же пакет; подпись приложения и notarization при наличии Apple secrets |
-| macOS Intel         | отдельный DMG для x86_64                   | Тот же пакет; подпись приложения и notarization при наличии Apple secrets |
-| Windows x64         | NSIS EXE, MSI                              | Те же пакеты, без Authenticode                                            |
-| Linux x64           | DEB, RPM, AppImage, Arch `.pkg.tar.zst`    | Те же пакеты                                                              |
-| Android             | Debug APK для arm64                        | Подписанные APK/AAB с arm64, armv7 и x86_64                               |
-| Android TV          | Проверки интерфейса и навигации            | Отдельные подписанные APK для arm64-v8a, armeabi-v7a, x86_64 и x86        |
-| iOS                 | ZIP приложения arm64 Simulator без подписи | IPA без подписи, опционально IPA с профилем App Store Connect             |
+| Платформа           | CI                                         | Release                                                                       |
+| ------------------- | ------------------------------------------ | ----------------------------------------------------------------------------- |
+| macOS Apple Silicon | DMG для aarch64                            | Тот же пакет; подпись приложения и notarization при наличии Apple secrets     |
+| macOS Intel         | отдельный DMG для x86_64                   | Тот же пакет; подпись приложения и notarization при наличии Apple secrets     |
+| Windows x64         | NSIS EXE, MSI                              | Те же пакеты, без Authenticode                                                |
+| Linux x64           | DEB, RPM, AppImage, Arch `.pkg.tar.zst`    | Те же пакеты                                                                  |
+| Android             | Debug APK для arm64                        | Отдельные подписанные APK для arm64-v8a и armeabi-v7a, один AAB для обеих ABI |
+| Android TV          | Проверки интерфейса и навигации            | Отдельные подписанные APK для arm64-v8a, armeabi-v7a и x86                    |
+| iOS                 | ZIP приложения arm64 Simulator без подписи | IPA без подписи, опционально IPA с профилем App Store Connect                 |
 
 Windows-установщики включают DLL libmpv. AppImage включает libmpv и плагины GStreamer. DEB, RPM и Arch объявляют зависимость от системной libmpv. Arch-пакет создаётся `makepkg` в контейнере `archlinux:base-devel` из проверенного DEB той же сборки. PKGBUILD хранится в `packaging/archlinux`. CI устанавливает результат через `pacman -U`, проверяет файлы, desktop entry и динамические библиотеки. Публикация в AUR не выполняется. Наличие конкретного кодека на целевом дистрибутиве и воспроизведение на физических телефонах требуют отдельной проверки. Симулятор и браузерные проверки не подтверждают работу DRM/кодеков и custom URI transport на реальном устройстве.
 
@@ -63,7 +63,7 @@ Ad-hoc сборка macOS включает `com.apple.security.cs.disable-librar
 4. Push version tag запускает релиз macOS, Windows, Linux, Android, Android TV и iOS. Чтобы дополнительно собрать подписанный IPA, запусти Release вручную на том же теге с `include_ios=true`.
 5. Только после успеха всех выбранных релизных jobs публикуются пакеты и `SHA256SUMS.txt`. Версия с дефисом помечается prerelease. При повторном запуске файлы того же тега заменяются.
 
-Workflow не выполняет `pull_request_target`, PR-сборки не получают release secrets. `contents: write` выдаётся только финальной публикации. Используется стандартный `GITHUB_TOKEN`; отдельный PAT не нужен. Ручной запуск Release выбирай на существующем version tag. Идентификатор сборки iOS берётся из `GITHUB_RUN_NUMBER`.
+Workflow не выполняет `pull_request_target`, PR-сборки не получают release secrets. `contents: write` выдаётся только финальной публикации. Используется стандартный `GITHUB_TOKEN`; отдельный PAT не нужен. Для полного ручного выпуска запускай Release на существующем теге версии. Чтобы добавить APK для телефонов к опубликованному выпуску, запусти Release на основной ветке с полем `android_apks_tag`. Workflow соберёт код из указанного тега и проверит подпись по существующему APK из этого выпуска. Идентификатор сборки iOS берётся из `GITHUB_RUN_NUMBER`.
 
 ## Локальные мобильные сборки
 
@@ -72,6 +72,7 @@ Workflow не выполняет `pull_request_target`, PR-сборки не п�
 ```sh
 npm run init:android
 npm run build:android -- --ci --debug --target aarch64 --apk
+npm run build:android -- --ci --target aarch64 armv7 --split-per-abi --apk
 npm run build:android:tv
 npm run build:android:tv -- armeabi-v7a
 
@@ -82,7 +83,7 @@ APPLE_DEVELOPMENT_TEAM=0000000000 npm run build:ios:unsigned
 
 `src-tauri/gen/android` и `src-tauri/gen/apple` создаются заново из установленного Tauri CLI. Вноси постоянные настройки в platform-specific `tauri.*.conf.json` или `scripts/prepare-mobile.mjs`, чтобы они сохранялись при следующем CI-запуске. Android release signing читает `ANDROID_KEYSTORE_PATH`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Автоматическая очистка работает только с локальным `src-tauri/target`; generated Gradle/Xcode-каталоги вручную удаляются перед переинициализацией при необходимости.
 
-APK Android TV находятся в `src-tauri/gen/android/app/build/outputs/apk`. Команда `node scripts/collect-android-tv.mjs` проверяет все четыре подписанных APK и копирует их с контрольными суммами в `release-assets`. Укажи путь к SDK build-tools в `ANDROID_BUILD_TOOLS`. [Установка через ADB](android-tv.md)
+APK Android TV находятся в `src-tauri/gen/android/app/build/outputs/apk`. Команда `node scripts/collect-android-tv.mjs` проверяет три подписанных APK и копирует их с контрольными суммами в `release-assets`. Укажи путь к SDK build-tools в `ANDROID_BUILD_TOOLS`. [Установка через ADB](android-tv.md)
 
 ## Границы локальной проверки
 

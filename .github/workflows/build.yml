@@ -18,6 +18,10 @@ on:
       android_tv:
         type: boolean
         default: false
+      android_apks_tag:
+        description: Build only phone APKs for an existing release tag
+        type: string
+        default: ''
 permissions:
   contents: read
 env:
@@ -29,6 +33,7 @@ env:
 jobs:
   windows-libmpv:
     name: Build Windows libmpv
+    if: inputs.android_apks_tag == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -57,7 +62,7 @@ jobs:
   desktop:
     name: ${{ matrix.platform }}
     needs: windows-libmpv
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.android_apks_tag == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +170,15 @@ jobs:
       ANDROID_BUILD_TOOLS_VERSION: 37.0.0
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.android_apks_tag != '' && format('refs/tags/{0}', inputs.android_apks_tag) || github.sha }}
+      - uses: actions/checkout@v4
+        if: inputs.android_apks_tag != ''
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: scripts/collect-release.mjs
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -185,7 +199,7 @@ jobs:
           echo "ANDROID_BUILD_TOOLS=$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+          targets: ${{ inputs.android_tv && 'aarch64-linux-android,armv7-linux-androideabi,i686-linux-android' || 'aarch64-linux-android,armv7-linux-androideabi' }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -212,16 +226,43 @@ jobs:
       - name: Android debug APK
         if: ${{ !inputs.release }}
         run: bash scripts/retry-android-build.sh npm run build:android -- --ci --debug --target aarch64 --apk -- --locked
-      - name: Android release APK and AAB
+      - name: Prepare libmpv for ARM phones
         if: inputs.release && inputs.mobile
-        run: bash scripts/retry-android-build.sh npm run build:android -- --ci --target aarch64 armv7 x86_64 --apk --aab -- --locked
+        run: |
+          npm run init:android
+          node scripts/prepare-android-libmpv.mjs arm64-v8a armeabi-v7a
+      - name: Signed phone APKs per architecture
+        if: inputs.release && inputs.mobile
+        run: bash scripts/retry-android-build.sh npm run tauri -- android build --ci --target aarch64 armv7 --split-per-abi --apk -- --locked
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Signed Android App Bundle
+        if: inputs.release && inputs.mobile && inputs.android_apks_tag == ''
+        run: bash scripts/retry-android-build.sh npm run tauri -- android build --ci --target aarch64 armv7 --aab -- --locked
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - name: Collect Android mobile packages
         if: inputs.mobile
-        run: node scripts/collect-release.mjs android src-tauri/gen/android/app/build/outputs
+        env:
+          TAG: ${{ inputs.android_apks_tag }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          outputs=src-tauri/gen/android/app/build/outputs
+          if [[ -z "$TAG" ]]; then
+            node scripts/collect-release.mjs android "$outputs"
+          else
+            name="YummyWatch-${TAG#v}-Android"
+            original=$(gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$name.apk" || true)
+            original=${original:-"$name-arm64-v8a.apk"}
+            gh release download "$TAG" --pattern "$original" --dir "$RUNNER_TEMP"
+            ANDROID_REFERENCE_APK="$RUNNER_TEMP/$original" \
+              node .release-tools/scripts/collect-release.mjs android "$outputs/apk" --apk-only
+          fi
       - name: Build signed Android TV APKs
         if: inputs.android_tv
         run: |
