@@ -11,6 +11,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.desktop;
+  delete document.documentElement.dataset.mobile;
   delete document.documentElement.dataset.tv;
 });
 
@@ -44,6 +45,20 @@ it('keeps scaling and sharpening out of the TV settings', () => {
   expect(screen.queryByRole('combobox', { name: 'Апскейл видео' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Резкость контуров' })).toBeNull();
   expect(screen.getByRole('combobox', { name: 'Предпочитаемое качество' })).toBeTruthy();
+});
+
+it('offers bicubic upscaling in the iOS app', () => {
+  vi.stubGlobal('WebGLRenderingContext', function () {});
+  document.documentElement.dataset.mobile = 'ios';
+  const preview = render(<PlaybackSettingsCard />);
+  expect(screen.queryByRole('combobox', { name: 'Апскейл видео' })).toBeNull();
+  preview.unmount();
+  vi.stubGlobal('isTauri', true);
+  render(<PlaybackSettingsCard />);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Апскейл видео' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Бикубический' }));
+  expect(playbackSettings().bicubicUpscale).toBe(true);
+  expect(playbackSettings().upscale).toBe('default');
 });
 
 it('selects and persists quality using an app menu instead of a native select', () => {

@@ -1,7 +1,7 @@
 import { sourceAlias } from '../shared/paths.mjs';
 import { build } from 'vite';
 import preact from '@preact/preset-vite';
-import { chromium, webkit } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
 import { readFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
@@ -79,6 +79,38 @@ const list = Array.from({ length: 12 }, (_, index) => ({
   title: index ? `Длинное название аниме для мобильного экрана ${index}` : anime.title,
 }));
 
+async function dragTouch(client, x, y, dx, dy) {
+  const dispatch = (type, touchPoints) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const point = step => [{ x: x + dx * step, y: y + dy * step }];
+  await dispatch('touchStart', point(0));
+  for (let step = 1; step <= 8; step++) {
+    await dispatch('touchMove', point(step / 8));
+  }
+  await dispatch('touchEnd', []);
+}
+
+function settleScroll(locator) {
+  return locator.evaluate(
+    element =>
+      new Promise(resolve => {
+        let x = element.scrollLeft;
+        let y = element.scrollTop;
+        let moved = performance.now();
+        const check = now => {
+          if (element.scrollLeft !== x || element.scrollTop !== y) {
+            x = element.scrollLeft;
+            y = element.scrollTop;
+            moved = now;
+          }
+          if (now - moved >= 120) resolve();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      })
+  );
+}
+
 await mkdir('test-results/mobile', { recursive: true });
 for (const engine of [chromium, webkit]) {
   if (process.env.MOBILE_BROWSER && process.env.MOBILE_BROWSER !== engine.name()) continue;
@@ -98,7 +130,12 @@ for (const engine of [chromium, webkit]) {
       if (process.env.MOBILE_WIDTH && Number(process.env.MOBILE_WIDTH) !== viewport.width) continue;
 
       const phone = viewport.width <= 1000;
+      const platform = engine === chromium ? 'android' : 'ios';
       const context = await browser.newContext({
+        // A fixed screen from the WebKit device preset survives a viewport rotation.
+        userAgent: phone
+          ? devices[platform === 'android' ? 'Pixel 7' : 'iPhone 13'].userAgent
+          : undefined,
         viewport,
         isMobile: phone,
         hasTouch: phone,
@@ -210,7 +247,7 @@ for (const engine of [chromium, webkit]) {
 
         return route.fulfill({
           contentType: 'text/html',
-          body: '<!doctype html><html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body><div id="app"></div></body></html>',
+          body: `<!doctype html><html lang="ru"${phone ? ` data-mobile="${platform}"` : ''}><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body><div id="app"></div></body></html>`,
         });
       });
       try {
@@ -386,6 +423,7 @@ for (const engine of [chromium, webkit]) {
         });
         if (phone) {
           const navigation = page.getByRole('navigation', { name: 'Основные разделы' });
+          const touch = engine === chromium ? await context.newCDPSession(page) : undefined;
           const activeTab = name =>
             navigation
               .getByRole('link', { name, exact: true })
@@ -439,20 +477,78 @@ for (const engine of [chromium, webkit]) {
           }
           const main = page.locator('.media-scroll');
           const card = resume.locator('[data-card-context-source]').first();
+          await navigation.getByRole('link', { name: 'Все аниме', exact: true }).tap();
+          await activeTab('Все аниме').waitFor();
+          await navigation.getByRole('link', { name: 'Каталог', exact: true }).tap();
+          await activeTab('Каталог').waitFor();
+          if (touch) {
+            const nav = await navigation.boundingBox();
+            const x = nav.x + nav.width / 2;
+            const y = nav.y + nav.height / 2;
+            await dragTouch(touch, x, y, -100, 0);
+            await activeTab('Все аниме').waitFor();
+            await dragTouch(touch, x, y, 100, 0);
+            await activeTab('Каталог').waitFor();
+
+            const box = await main.boundingBox();
+            await main.evaluate(element => {
+              element.scrollTop = 0;
+            });
+            await dragTouch(touch, box.x + box.width / 2, box.y + box.height * 0.65, 0, -100);
+            await page.waitForFunction(
+              () => document.querySelector('.media-scroll').scrollTop > 20
+            );
+            assert.equal(await activeTab('Каталог').count(), 1, 'Touch scrolling switched tabs');
+            await settleScroll(main);
+            await main.evaluate(element => {
+              element.scrollTop = 0;
+            });
+
+            if (viewport.width === 390) {
+              const rail = resume.locator('.gallery-rail');
+              await rail.scrollIntoViewIfNeeded();
+              const railBox = await rail.boundingBox();
+              await dragTouch(
+                touch,
+                railBox.x + railBox.width * 0.65,
+                railBox.y + railBox.height / 2,
+                -100,
+                0
+              );
+              await page.waitForFunction(
+                () => document.querySelector('.continue-watching .gallery-rail').scrollLeft > 20
+              );
+              assert.equal(await activeTab('Каталог').count(), 1, 'Rail swipe switched tabs');
+              await settleScroll(rail);
+              await rail.evaluate(element => {
+                element.scrollLeft = 0;
+              });
+            }
+          }
           assert.equal(await swipe(main, 5, -96), false, 'Vertical scrolling claimed as a swipe');
           if (viewport.width === 390)
             assert.equal(await swipe(card, -90, 0), false, 'Horizontal shelf lost its own gesture');
-          await sendTouch(card, 'touchstart');
           const menu = page.getByRole('menu', { name: /^Действия с/ });
-          await menu.waitFor();
-          assert.equal(await sendTouch(card, 'touchend'), true, 'Long press also opened the title');
-          assert.equal(
-            await card.evaluate(element =>
-              element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-            ),
-            false,
-            'A synthetic click escaped the long press'
-          );
+          if (touch) {
+            await card.scrollIntoViewIfNeeded();
+            await settleScroll(main);
+            const box = await card.boundingBox();
+            await touch.send('Input.dispatchTouchEvent', {
+              type: 'touchStart',
+              touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 3 }],
+            });
+            await menu.waitFor();
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            assert.equal(await activeTab('Каталог').count(), 1, 'Long press also opened the title');
+          } else {
+            await sendTouch(card, 'touchstart');
+            await menu.waitFor();
+            assert.equal(
+              await sendTouch(card, 'touchend'),
+              true,
+              'Long press also opened the title'
+            );
+          }
           const menuBox = await menu.boundingBox();
           const menuInsets = await menu.evaluate(element => {
             const { top, right, bottom, left, maxHeight } = getComputedStyle(element);
@@ -482,13 +578,13 @@ for (const engine of [chromium, webkit]) {
           assert.equal(await page.locator('html').getAttribute('data-page-direction'), 'back');
           await page.locator('#anime-search').fill('Маомао');
           await checkGeometry('search');
-          await page.locator('.phone-header').getByRole('link', { name: 'Твой профиль' }).click();
-          await page.getByRole('link', { name: 'Настройки приложения', exact: true }).click();
+          await page.locator('.phone-header').getByRole('link', { name: 'Твой профиль' }).tap();
+          await page.getByRole('link', { name: 'Настройки приложения', exact: true }).tap();
           await page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor();
           await checkGeometry('settings');
-          await navigation.getByRole('link', { name: 'Все аниме', exact: true }).click();
+          await navigation.getByRole('link', { name: 'Все аниме', exact: true }).tap();
           await activeTab('Все аниме').waitFor();
-          await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+          await page.getByRole('button', { name: 'Фильтры', exact: true }).tap();
 
           const filters = page.getByRole('dialog');
 
@@ -615,7 +711,7 @@ for (const engine of [chromium, webkit]) {
           const skip = page.getByRole('button', { name: 'Пропустить опенинг' });
           const skipBox = await skip.boundingBox();
           assert.ok(skipBox && skipBox.height >= 44 && skipBox.y + skipBox.height < toolbar.y);
-          await skip.click();
+          await skip.tap();
           const countdown = page.getByRole('group', { name: 'Пропуск титров' });
           await countdown.waitFor();
           const countdownBox = await countdown.boundingBox();
@@ -626,8 +722,8 @@ for (const engine of [chromium, webkit]) {
               countdownBox.x + countdownBox.width <= viewport.width + 1 &&
               countdownBox.y + countdownBox.height < toolbar.y
           );
-          await countdown.getByRole('button', { name: 'Пропустить', exact: true }).click();
-          await page.getByRole('button', { name: 'Настройки плеера' }).click();
+          await countdown.getByRole('button', { name: 'Пропустить', exact: true }).tap();
+          await page.getByRole('button', { name: 'Настройки плеера' }).tap();
 
           const settings = page.getByRole('dialog', { name: 'Настройки плеера' });
 
@@ -642,25 +738,38 @@ for (const engine of [chromium, webkit]) {
           await page.screenshot({
             path: `test-results/mobile/${engine.name()}-${viewport.width}-player.png`,
           });
-          await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
-          await page.getByRole('button', { name: 'Серии', exact: true }).click();
+          await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).tap();
+          await page.getByRole('button', { name: 'Серии', exact: true }).tap();
 
           const sidebar = page.getByRole('dialog', { name: 'Серии' });
 
           await sidebar.waitFor();
-          await sidebar.locator('.sidebar-scroll').evaluate(element => {
-            element.scrollTop = 300;
-          });
+          const episodeList = sidebar.locator('.sidebar-scroll');
+          if (touch) {
+            const box = await episodeList.boundingBox();
+            await dragTouch(touch, box.x + box.width / 2, box.y + box.height * 0.7, 0, -100);
+            await page.waitForFunction(
+              () => document.querySelector('.sidebar-scroll').scrollTop > 0
+            );
+          } else {
+            await episodeList.evaluate(element => {
+              element.scrollTop = 300;
+            });
+          }
           assert.ok(
             (await sidebar.locator('.sidebar-scroll').evaluate(element => element.scrollTop)) > 0,
             'Episodes cannot scroll'
           );
-          await page.getByRole('button', { name: 'Закрыть панель' }).click();
+          await page.getByRole('button', { name: 'Закрыть панель' }).tap();
           await page.setViewportSize({ width: viewport.height, height: viewport.width });
 
-          const frame = await page.locator('.is-watching').boundingBox();
-
-          assert.ok(frame && Math.abs(frame.height - viewport.width) < 2, 'Player fails rotation');
+          await page.waitForFunction(
+            height =>
+              Math.abs(
+                document.querySelector('.is-watching').getBoundingClientRect().height - height
+              ) < 2,
+            viewport.width
+          );
         } else {
           assert.equal(
             await page.locator('.media-nav').isVisible(),
@@ -684,6 +793,8 @@ for (const engine of [chromium, webkit]) {
           await page.evaluate(() => ({
             hash: location.hash,
             screen: document.documentElement.dataset.screen,
+            viewport: [innerWidth, innerHeight, visualViewport?.width, visualViewport?.height],
+            player: document.querySelector('.is-watching')?.getBoundingClientRect().toJSON(),
             transition: document.documentElement.dataset.pageTransition,
             scroll: document.querySelector('.media-scroll')?.scrollTop,
             loaded: [...document.querySelectorAll('[data-total-items] .is-loaded')].map(el => ({

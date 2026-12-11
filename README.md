@@ -166,7 +166,7 @@ Android требует JDK, SDK/NDK и Rust targets. iOS — macOS, Xcode, Cocoa
 
 На Android TV включается облегчённый режим с управлением пультом и отключёнными анимациями. `npm run build:android:tv` собирает отдельные APK для `arm64-v8a`, `armeabi-v7a`, `x86_64` и `x86`. Чтобы собрать один APK, передай ABI, например `npm run build:android:tv -- armeabi-v7a`. Для подписи используй переменные из [инструкции по релизам](docs/releases.md). [Установка на телевизор через ADB](docs/android-tv.md)
 
-В настройках нашего плеера на macOS, Windows, Linux и Android можно выбрать EWA Lanczos, AMD FSR, Anime4K или FSRCNNX и настроить резкость. Веб-версия и iOS используют бикубический апскейл на совместимых потоках. На Android TV обработка изображения отключена.
+В настройках нашего плеера на macOS, Windows, Linux и Android можно выбрать EWA Lanczos, AMD FSR, Anime4K или FSRCNNX и настроить резкость. Версия для iOS использует бикубический апскейл на совместимых потоках. На Android TV обработка изображения отключена.
 
 Android воспроизводит видео через libmpv на нативной поверхности с аппаратным декодированием MediaCodec. Сборка проверяет SHA-256 скачанных APK, из которых берёт libmpv и FFmpeg. [mpv-android 2025-08-25](https://github.com/mpv-android/mpv-android/releases/tag/2025-08-25)
 

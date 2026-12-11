@@ -211,10 +211,10 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/yummywatch.jks" >> "$GITHUB_ENV"
       - name: Android debug APK
         if: ${{ !inputs.release }}
-        run: npm run build:android -- --ci --debug --target aarch64 --apk -- --locked
+        run: bash scripts/retry-android-build.sh npm run build:android -- --ci --debug --target aarch64 --apk -- --locked
       - name: Android release APK and AAB
         if: inputs.release && inputs.mobile
-        run: npm run build:android -- --ci --target aarch64 armv7 x86_64 --apk --aab -- --locked
+        run: bash scripts/retry-android-build.sh npm run build:android -- --ci --target aarch64 armv7 x86_64 --apk --aab -- --locked
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -226,7 +226,7 @@ jobs:
         if: inputs.android_tv
         run: |
           rm -rf src-tauri/gen/android/app/build/outputs
-          npm run build:android:tv
+          bash scripts/retry-android-build.sh npm run build:android:tv
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}

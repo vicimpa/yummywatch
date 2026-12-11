@@ -1,3 +1,4 @@
+import { isDesktop } from './desktop';
 import type { UpscaleSharpness } from './playback-settings';
 
 const vertex = `
@@ -61,9 +62,10 @@ void main() {
 }
 `;
 
-export const supportsWebUpscaling = () =>
-  typeof WebGLRenderingContext !== 'undefined' &&
-  typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function';
+export const supportsBicubicUpscaling = () =>
+  isDesktop() &&
+  document.documentElement.dataset.mobile === 'ios' &&
+  typeof WebGLRenderingContext !== 'undefined';
 
 export function upscaleVideo(
   video: HTMLVideoElement,
@@ -160,30 +162,39 @@ export function upscaleVideo(
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     canvas.hidden = false;
   };
+  const request = video.requestVideoFrameCallback?.bind(video) ?? requestAnimationFrame;
+  const cancel = video.cancelVideoFrameCallback?.bind(video) ?? cancelAnimationFrame;
   const next = () => {
+    frame = undefined;
     draw();
-    frame = blocked ? undefined : video.requestVideoFrameCallback(next);
+    schedule();
+  };
+  const schedule = () => {
+    if (frame === undefined && !blocked && !video.paused) frame = request(next);
   };
   const lost = () => {
     blocked = true;
     hide();
-    if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+    if (frame !== undefined) cancel(frame);
   };
   const resize = new ResizeObserver(draw);
   resize.observe(video);
   const events = ['loadeddata', 'seeked', 'resize'];
   for (const event of events) video.addEventListener(event, draw);
   video.addEventListener('emptied', hide);
+  video.addEventListener('playing', schedule);
   video.textTracks.addEventListener('change', draw);
   canvas.addEventListener('webglcontextlost', lost);
   document.addEventListener('visibilitychange', draw);
-  next();
+  draw();
+  schedule();
 
   return () => {
-    if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+    if (frame !== undefined) cancel(frame);
     resize.disconnect();
     for (const event of events) video.removeEventListener(event, draw);
     video.removeEventListener('emptied', hide);
+    video.removeEventListener('playing', schedule);
     video.textTracks.removeEventListener('change', draw);
     canvas.removeEventListener('webglcontextlost', lost);
     document.removeEventListener('visibilitychange', draw);

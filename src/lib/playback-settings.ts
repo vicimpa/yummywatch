@@ -31,7 +31,7 @@ export interface PlaybackSettings {
   mode: 'source' | 'universal';
   quality: string;
   upscale: UpscaleMode;
-  webUpscale: boolean;
+  bicubicUpscale: boolean;
   upscaleSharpness: UpscaleSharpness;
   rate: number;
   muted: boolean;
@@ -41,10 +41,9 @@ export interface PlaybackSettings {
 }
 
 export function playbackSettings(): PlaybackSettings {
-  const raw = readJSON<Partial<PlaybackSettings> & { upscaleSharpen?: boolean }>(
-    'yumiwatch:playback-settings',
-    {}
-  );
+  const raw = readJSON<
+    Partial<PlaybackSettings> & { upscaleSharpen?: boolean; webUpscale?: boolean }
+  >('yumiwatch:playback-settings', {});
 
   return {
     mode: raw.mode === 'universal' ? 'universal' : 'source',
@@ -53,7 +52,7 @@ export function playbackSettings(): PlaybackSettings {
         ? raw.quality
         : '360',
     upscale: PLAYBACK_UPSCALERS.find(option => option.value === raw.upscale)?.value ?? 'default',
-    webUpscale: raw.webUpscale === true,
+    bicubicUpscale: (raw.bicubicUpscale ?? raw.webUpscale) === true,
     upscaleSharpness:
       UPSCALE_SHARPNESS.find(option => option.value === raw.upscaleSharpness)?.value ??
       (raw.upscaleSharpen === true ? 'moderate' : 'off'),

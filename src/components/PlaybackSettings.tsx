@@ -10,7 +10,7 @@ import {
   usePlaybackSettings,
 } from '~/lib/playback-settings';
 import { isTvMode } from '~/lib/tv-mode';
-import { supportsWebUpscaling } from '~/lib/web-upscale';
+import { supportsBicubicUpscaling } from '~/lib/bicubic-upscale';
 
 import { Dropdown, Field, Icon, SettingsCard, Toggle } from '~/ui';
 
@@ -19,12 +19,12 @@ const saveUpscale = (value: string) => {
   if (mode) savePlaybackSettings({ upscale: mode.value });
 };
 
-const webUpscalers = [PLAYBACK_UPSCALERS[0], { value: 'bicubic', label: 'Бикубический' }];
+const bicubicModes = [PLAYBACK_UPSCALERS[0], { value: 'bicubic', label: 'Бикубический' }];
 
 export const VideoUpscaleSetting: FC<{ inSettings?: boolean }> = ({ inSettings }) => {
-  const { upscale, webUpscale, upscaleSharpness } = usePlaybackSettings();
+  const { upscale, bicubicUpscale, upscaleSharpness } = usePlaybackSettings();
   const native = usesNativePlayback();
-  if (isTvMode() || (!native && !supportsWebUpscaling())) return null;
+  if (isTvMode() || (!native && !supportsBicubicUpscaling())) return null;
 
   const className = inSettings ? 'settings-choice' : 'video-setting-field video-upscale-setting';
   return (
@@ -33,13 +33,13 @@ export const VideoUpscaleSetting: FC<{ inSettings?: boolean }> = ({ inSettings }
         <span>Апскейл</span>
         <Dropdown
           aria-label="Апскейл видео"
-          value={native ? upscale : webUpscale ? 'bicubic' : 'default'}
+          value={native ? upscale : bicubicUpscale ? 'bicubic' : 'default'}
           onChange={
             native
               ? saveUpscale
-              : value => savePlaybackSettings({ webUpscale: value === 'bicubic' })
+              : value => savePlaybackSettings({ bicubicUpscale: value === 'bicubic' })
           }
-          options={native ? PLAYBACK_UPSCALERS : webUpscalers}
+          options={native ? PLAYBACK_UPSCALERS : bicubicModes}
         />
       </label>
       <label class={className}>

@@ -9,7 +9,7 @@ import { interfaceSettings } from '~/lib/interface-settings';
 import { bindPlaybackRate, setPlaybackRate } from '~/lib/playback-rate';
 import { PLAYBACK_EVENT, playbackSettings } from '~/lib/playback-settings';
 import { isTvMode } from '~/lib/tv-mode';
-import { supportsWebUpscaling, upscaleVideo } from '~/lib/web-upscale';
+import { supportsBicubicUpscaling, upscaleVideo } from '~/lib/bicubic-upscale';
 import { trackWatchFrames } from '~/lib/watch-frames';
 import type { Stream, StreamCaption } from '~/lib/streams';
 
@@ -79,6 +79,7 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
 }) => {
   const cachedPoster = useCachedImage(poster);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const bicubic = !isTvMode() && supportsBicubicUpscaling();
   const callbacks = useRef({ start, onReady, onError, onSkips, onPending, frameKey, active });
 
   callbacks.current = { start, onReady, onError, onSkips, onPending, frameKey, active };
@@ -386,19 +387,19 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
   }, [stream.url, caption?.url, provider]);
 
   useEffect(() => {
-    if (!active || isTvMode() || !supportsWebUpscaling()) return;
+    if (!active || !bicubic) return;
     const element = video.current!;
     let stop: (() => void) | undefined;
     let last = '';
     const update = () => {
-      const { webUpscale, upscaleSharpness } = playbackSettings();
-      const key = `${webUpscale}:${upscaleSharpness}`;
+      const { bicubicUpscale, upscaleSharpness } = playbackSettings();
+      const key = `${bicubicUpscale}:${upscaleSharpness}`;
       if (key === last) return;
       last = key;
       stop?.();
       stop =
-        webUpscale || upscaleSharpness !== 'off'
-          ? upscaleVideo(element, canvas.current!, webUpscale, upscaleSharpness)
+        bicubicUpscale || upscaleSharpness !== 'off'
+          ? upscaleVideo(element, canvas.current!, bicubicUpscale, upscaleSharpness)
           : undefined;
     };
     update();
@@ -407,7 +408,7 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
       window.removeEventListener(PLAYBACK_EVENT, update);
       stop?.();
     };
-  }, [active, stream.url, caption?.url, video]);
+  }, [active, bicubic, stream.url, caption?.url, video]);
 
   // CVH's MP4 CDN rejects Origin instead of implementing CORS. Native media
   // needs no CORS mode; setting it here makes an otherwise playable URL fail.
@@ -435,7 +436,7 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
           />
         )}
       </video>
-      {!isTvMode() && <canvas ref={canvas} class="stream-upscale" aria-hidden="true" hidden />}
+      {bicubic && <canvas ref={canvas} class="stream-upscale" aria-hidden="true" hidden />}
     </>
   );
 };
