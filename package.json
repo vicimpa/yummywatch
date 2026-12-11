@@ -1,7 +1,7 @@
 {
   "name": "yummywatch",
   "private": true,
-  "version": "0.0.11",
+  "version": "0.0.12",
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
@@ -36,6 +36,7 @@
     "build:android": "npm run init:android && node scripts/prepare-android-libmpv.mjs && tauri android build",
     "build:android:tv": "node scripts/build-android-tv.mjs",
     "build:ios": "tauri ios build",
+    "build:ios:unsigned": "npm run init:ios && tauri ios build --ci --target aarch64 --no-sign --archive-only -- --locked && node scripts/package-ios-unsigned.mjs",
     "check:mobile": "node scripts/check-mobile.mjs",
     "icons": "node scripts/icons.mjs",
     "check:playback-rate": "node scripts/check-playback-rate.mjs",

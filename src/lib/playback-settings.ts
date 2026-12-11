@@ -31,6 +31,7 @@ export interface PlaybackSettings {
   mode: 'source' | 'universal';
   quality: string;
   upscale: UpscaleMode;
+  webUpscale: boolean;
   upscaleSharpness: UpscaleSharpness;
   rate: number;
   muted: boolean;
@@ -52,6 +53,7 @@ export function playbackSettings(): PlaybackSettings {
         ? raw.quality
         : '360',
     upscale: PLAYBACK_UPSCALERS.find(option => option.value === raw.upscale)?.value ?? 'default',
+    webUpscale: raw.webUpscale === true,
     upscaleSharpness:
       UPSCALE_SHARPNESS.find(option => option.value === raw.upscaleSharpness)?.value ??
       (raw.upscaleSharpen === true ? 'moderate' : 'off'),

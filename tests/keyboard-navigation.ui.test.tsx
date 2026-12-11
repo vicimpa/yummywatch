@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { InterfaceEffects } from '~/components/InterfaceEffects';
+import { NavigationHistory } from '~/components/NavigationHistory';
+import { useAppEnvironment } from '~/hooks/useAppEnvironment';
 import { focusTarget, keyboardTargets } from '~/lib/keyboard-navigation';
 
 function layout() {
@@ -19,13 +21,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  history.replaceState(null, '', location.pathname);
   delete document.documentElement.dataset.tv;
   delete document.documentElement.dataset.inputMode;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 describe('keyboard focus and scroll visibility', () => {
-  it('moves vertically out of form fields without changing values and keeps Right in the same row', () => {
+  it('leaves number editing to the field and still navigates vertically from a select', () => {
     render(
       <div id="app">
         <InterfaceEffects onBack={() => {}} />
@@ -49,15 +52,65 @@ describe('keyboard focus and scroll visibility', () => {
       vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, index * 80, 200, 40))
     );
     number.focus();
-    expect(fireEvent.keyDown(number, { key: 'ArrowDown' })).toBe(false);
-    expect(document.activeElement).toBe(select);
-    expect(number.value).toBe('7');
+    expect(fireEvent.keyDown(number, { key: 'ArrowDown' })).toBe(true);
+    expect(document.activeElement).toBe(number);
+    select.focus();
     expect(fireEvent.keyDown(select, { key: 'ArrowDown' })).toBe(false);
     expect(document.activeElement).toBe(button);
     expect(select.value).toBe('A');
     button.focus();
     fireEvent.keyDown(button, { key: 'ArrowRight' });
     expect(document.activeElement).toBe(button);
+  });
+  it('uses the focused editor after Tab and restores shortcuts after Escape', () => {
+    const back = vi.fn();
+    history.replaceState(null, '', '#/settings');
+    function Environment() {
+      useAppEnvironment('/settings');
+      return null;
+    }
+    render(
+      <div id="app">
+        <Environment />
+        <InterfaceEffects path="/settings" onBack={back} />
+        <main id="main">
+          <button>Настройки</button>
+          <input type="search" aria-label="Запрос" value="Запрос" />
+          <NavigationHistory path="/settings" />
+        </main>
+      </div>
+    );
+    layout();
+    const button = screen.getByRole('button', { name: 'Настройки' });
+    const field = screen.getByRole('searchbox') as HTMLInputElement;
+    button.focus();
+    fireEvent.keyDown(button, { key: 'Tab' });
+    expect(document.activeElement).toBe(field);
+
+    for (const stroke of [
+      { key: 'ArrowUp' },
+      { key: 'ArrowDown' },
+      { key: 'Tab' },
+      { key: 'Backspace' },
+      { key: 'BrowserBack' },
+      { key: '/', code: 'Slash' },
+      { key: 'k', ctrlKey: true },
+      { key: 'k', metaKey: true },
+      { key: 'ArrowLeft', altKey: true },
+      { key: '[', metaKey: true },
+      { key: 'Escape', isComposing: true },
+    ]) {
+      expect(fireEvent.keyDown(field, stroke)).toBe(true);
+      expect(document.activeElement).toBe(field);
+      expect(location.hash).toBe('#/settings');
+    }
+
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(document.activeElement).toBe(button);
+    expect(field.value).toBe('Запрос');
+    expect(back).not.toHaveBeenCalled();
+    fireEvent.keyDown(button, { key: '/', code: 'Slash' });
+    expect(location.hash).toBe('#/search');
   });
   it('starts on the visible route instead of a retained hidden gallery or a poster marked tabindex=-1', () => {
     render(

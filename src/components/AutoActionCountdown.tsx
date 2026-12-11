@@ -2,7 +2,7 @@ import type { FunctionalComponent as FC } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { Button } from '~/ui';
+import { Button, Icon } from '~/ui';
 
 export const AUTO_ACTION_DELAY_MS = 5000;
 
@@ -112,14 +112,17 @@ export const AutoActionCountdown: FC<TAutoActionCountdownProps> = ({
       aria-label={label}
     >
       <span role="status" aria-live="polite">
-        {label} через <strong>{seconds}</strong> с
+        <Icon name={usesVideoClock ? 'skipNext' : 'play'} size={16} />
+        <span>
+          {label} через <strong>{seconds} с</strong>
+        </span>
       </span>
       <div>
         <Button aria-keyshortcuts="Escape" onClick={cancel} data-tv-close data-nav-primary>
           Отмена
         </Button>
         <Button onClick={runNow} variant="primary">
-          Сейчас
+          {usesVideoClock ? 'Пропустить' : 'Сейчас'}
         </Button>
       </div>
     </div>

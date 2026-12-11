@@ -906,8 +906,8 @@ h1 {
 }
 @media (max-width: 760px) {
   .topbar {
-    height: calc(66px + env(safe-area-inset-top, 0px));
-    padding: env(safe-area-inset-top, 0px) 14px 0;
+    height: calc(66px + var(--safe-area-top));
+    padding: var(--safe-area-top) 14px 0;
     gap: 12px;
   }
   .desktop-nav {
@@ -1077,7 +1077,7 @@ h1 {
   }
   .watch-sticky {
     position: sticky;
-    top: calc(66px + env(safe-area-inset-top, 0px));
+    top: calc(66px + var(--safe-area-top));
     z-index: 10;
     margin-left: -12px;
     margin-right: -12px;
@@ -1389,7 +1389,7 @@ h1 {
   .anime-section {
     margin-top: 27px;
     padding-top: 22px;
-    scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px));
+    scroll-margin-top: calc(80px + var(--safe-area-top));
   }
 }
 .anime-sections-nav a.active {
@@ -1399,12 +1399,12 @@ h1 {
 @media (max-width: 760px) {
   .anime-sections-nav {
     position: sticky;
-    top: calc(66px + env(safe-area-inset-top, 0px));
+    top: calc(66px + var(--safe-area-top));
     z-index: 20;
     background: var(--bg);
   }
   .mobile-watch .watch-sticky {
-    top: calc(112px + env(safe-area-inset-top, 0px));
+    top: calc(112px + var(--safe-area-top));
   }
   .anime-section {
     margin-top: 0;

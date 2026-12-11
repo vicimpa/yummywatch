@@ -7,6 +7,7 @@ import { INTERFACE_EVENT, interfaceSettings } from './interface-settings';
 import { getLibraryState } from './library';
 import { rememberPageScroll, restorePageScroll } from './page-scroll';
 import { pageDirection, pageSlide } from './page-transitions';
+import { phoneTabDirection, PHONE_LANDSCAPE_QUERY } from './phone-navigation';
 import { canonicalPath, initializeNavigation, recordNavigation } from './navigation';
 import { getSession, restoreStoredSession, SESSION_EVENT, SESSION_KEY } from './session';
 import { LIBRARY_EVENT } from './storage';
@@ -172,6 +173,7 @@ export function useHash() {
       arrival: Animation | undefined,
       arrivalFrame = 0;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const phoneLandscape = window.matchMedia?.(PHONE_LANDSCAPE_QUERY);
 
     const motion = () => interfaceSettings().animations && !reducedMotion?.matches;
 
@@ -190,11 +192,11 @@ export function useHash() {
       rememberPageScroll(current.current);
       cancelScrollRestore.current();
 
+      const defaultDirection = pageDirection(current.current, next);
       const direction =
-          travel === 'back' && pageDirection(current.current, next)
-            ? 'back'
-            : pageDirection(current.current, next),
-        animate = !!direction && motion();
+        phoneTabDirection(current.current, next) ??
+        (travel === 'back' && defaultDirection ? 'back' : defaultDirection);
+      const animate = !!direction && motion();
 
       if (direction) document.documentElement.dataset.pageDirection = direction;
 
@@ -247,7 +249,7 @@ export function useHash() {
 
           const active = element.animate(
             [
-              { opacity: 0, transform: pageSlide(direction!) },
+              { opacity: 0, transform: pageSlide(direction, phoneLandscape?.matches) },
               { opacity: 1, transform: 'none' },
             ],
             { duration: 260, easing: 'cubic-bezier(.22,1,.36,1)' }
@@ -265,26 +267,28 @@ export function useHash() {
         });
     };
 
+    const cancelMotion = () => {
+      transition?.skipTransition();
+      arrival?.cancel();
+      cancelAnimationFrame(arrivalFrame);
+      delete document.documentElement.dataset.pageFallback;
+    };
     const stopMotion = () => {
-      if (!motion()) {
-        transition?.skipTransition();
-        arrival?.cancel();
-        delete document.documentElement.dataset.pageFallback;
-      }
+      if (!motion()) cancelMotion();
     };
 
     window.addEventListener('hashchange', update);
     window.addEventListener(INTERFACE_EVENT, stopMotion);
     reducedMotion?.addEventListener('change', stopMotion);
+    phoneLandscape?.addEventListener('change', cancelMotion);
 
     return () => {
       ++sequence;
-      transition?.skipTransition();
-      arrival?.cancel();
-      cancelAnimationFrame(arrivalFrame);
+      cancelMotion();
       window.removeEventListener('hashchange', update);
       window.removeEventListener(INTERFACE_EVENT, stopMotion);
       reducedMotion?.removeEventListener('change', stopMotion);
+      phoneLandscape?.removeEventListener('change', cancelMotion);
       delete document.documentElement.dataset.pageFallback;
       delete document.documentElement.dataset.pageTransition;
       history.scrollRestoration = previousRestoration;

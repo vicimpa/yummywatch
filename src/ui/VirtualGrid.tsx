@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { focusTarget } from '~/lib/keyboard-navigation';
+import { focusTarget, textEditor } from '~/lib/keyboard-navigation';
 
 const OVERSCAN = 3,
   SMALL_LIST = 60;
@@ -146,7 +146,7 @@ export const VirtualGrid: TVirtualGrid = ({
     const item = target.closest<HTMLElement>('[data-virtual-index]');
     const index = Number(item?.dataset.virtualIndex);
 
-    if (!Number.isInteger(index) || target.closest('input,select,textarea')) return;
+    if (!Number.isInteger(index) || textEditor(target) || target.closest('input,select')) return;
 
     const { columns } = latest.current.window,
       count = latest.current.items.length;

@@ -1,5 +1,6 @@
 import type { FunctionalComponent as FC } from 'preact';
 import { useEffect } from 'preact/hooks';
+import { textEditor } from '~/lib/keyboard-navigation';
 import { navigateBack, navigateForward, navigation } from '~/lib/navigation';
 import { Button, Icon } from '~/ui';
 
@@ -11,7 +12,13 @@ export const NavigationHistory: FC<{
   const { canBack, canForward } = navigation.value;
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        textEditor(event.target)
+      )
+        return;
       if ((event.altKey && event.key === 'ArrowLeft') || (event.metaKey && event.key === '[')) {
         event.preventDefault();
         navigateBack();

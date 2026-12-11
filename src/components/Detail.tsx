@@ -20,6 +20,7 @@ import {
 import { isContinueHidden } from '~/lib/continue-cache';
 import { exitPlayerFullscreen } from '~/lib/desktop';
 import { useLibrary, useResource, useSession } from '~/lib/hooks';
+import { textEditor } from '~/lib/keyboard-navigation';
 import { leavePlayback } from '~/lib/navigation';
 import type { PlaybackMedia } from '~/lib/playback-media';
 import {
@@ -219,13 +220,13 @@ export const Detail: FC<TDetailProps> = ({
     const keys = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        (event.target instanceof HTMLElement &&
-          event.target.closest(
-            'input,textarea,select,[contenteditable]:not([contenteditable=false])'
-          )) ||
+        textEditor(event.target) ||
+        (event.target instanceof Element && event.target.closest('input,select')) ||
         document.querySelector('dialog[open],.video-settings')
       )
         return;

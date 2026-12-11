@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { App } from '~/App';
 import { useHash, useVisualViewport } from '~/lib/hooks';
+import { AutoActionCountdown } from '~/components/AutoActionCountdown';
 import { VideoControls } from '~/components/VideoControls';
 import { Sidebar } from '~/ui';
 import { MediaNavigation } from '~/components/MediaNavigation';
@@ -10,6 +11,7 @@ function PlayerProbe() {
   const media = useRef<HTMLVideoElement>(null),
     frame = useRef<HTMLDivElement>(null);
   const [episodes, setEpisodes] = useState(false);
+  const [skip, setSkip] = useState<'opening' | 'ending' | null>('opening');
 
   useVisualViewport();
 
@@ -35,6 +37,14 @@ function PlayerProbe() {
                   position={123}
                   loading={false}
                   failed={false}
+                  manualSkip={
+                    skip === 'opening'
+                      ? {
+                          label: 'Пропустить опенинг',
+                          run: () => setSkip('ending'),
+                        }
+                      : undefined
+                  }
                   settings={
                     <label>
                       Автоследующая серия
@@ -50,6 +60,15 @@ function PlayerProbe() {
                   onEpisodes={() => setEpisodes(true)}
                   onComments={() => setEpisodes(true)}
                 />
+                {skip === 'ending' && (
+                  <AutoActionCountdown
+                    label="Пропуск титров"
+                    videoClock={{ remainingMs: 3000, playing: false }}
+                    onCancel={() => setSkip(null)}
+                    onNow={() => setSkip(null)}
+                    onComplete={() => setSkip(null)}
+                  />
+                )}
               </div>
             </div>
           </div>

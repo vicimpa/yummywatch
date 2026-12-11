@@ -64,7 +64,7 @@
   align-self: center;
   min-width: 0;
 }
-.gallery-feature-copy > .eyebrow {
+.gallery-feature-summary > .eyebrow {
   font-size: 9px;
   letter-spacing: 1.4px;
   color: var(--accent);
@@ -442,13 +442,19 @@ html[data-input-mode='keyboard'] .gallery-continue:focus h3 {
     min-height: 138px;
     border-radius: 9px;
   }
+  html:not([data-tv]) .gallery-feature-copy {
+    display: contents;
+  }
+  .gallery-feature-summary {
+    min-width: 0;
+  }
   .gallery-feature .gallery-feature-copy h2 {
     min-height: 0;
   }
   .gallery-feature-copy h2 {
     font-size: 17px;
   }
-  .gallery-feature-copy > .eyebrow {
+  .gallery-feature-summary > .eyebrow {
     font-size: 8px;
     letter-spacing: 1px;
     margin-bottom: 5px;
@@ -468,10 +474,30 @@ html[data-input-mode='keyboard'] .gallery-continue:focus h3 {
     margin-top: 10px;
     gap: 8px;
   }
+  html:not([data-tv]) .gallery-feature-actions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(2, 44px);
+    align-items: stretch;
+    margin-top: 0;
+  }
   .gallery-feature-actions .button {
     min-height: 44px;
     font-size: 11px;
     padding: 0 12px;
+  }
+  html:not([data-tv]) .gallery-feature-actions .primary {
+    gap: 6px;
+    padding: 4px 8px;
+    text-align: center;
+    white-space: normal;
+  }
+  html:not([data-tv]) .gallery-feature-actions .primary svg {
+    flex-shrink: 0;
+  }
+  html:not([data-tv]) .gallery-feature-actions .primary span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .gallery-feature-actions .gallery-random,
   .gallery-feature-actions > .secondary:not(.gallery-random) {

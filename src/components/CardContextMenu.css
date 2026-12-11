@@ -1,9 +1,15 @@
 .card-context-menu {
+  --context-left: max(8px, env(safe-area-inset-left, 0px));
+  --context-right: max(8px, env(safe-area-inset-right, 0px));
+  --context-top: max(8px, env(safe-area-inset-top, 0px));
+  --context-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   position: fixed;
   z-index: 11000;
+  left: var(--context-x, 8px);
+  top: var(--context-y, 8px);
   width: 296px;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100dvh - 16px);
+  max-width: calc(100vw - var(--context-left) - var(--context-right));
+  max-height: calc(100dvh - var(--context-top) - var(--context-bottom));
   overflow: auto;
   overscroll-behavior: contain;
   padding: 6px;
@@ -52,4 +58,38 @@
   height: 1px;
   margin: 5px 8px;
   background: var(--line);
+}
+
+@media (max-width: 1000px) and (pointer: coarse) {
+  html:not([data-tv]) .media-app :is(a[href], img, [data-card-context-source]) {
+    -webkit-touch-callout: none;
+  }
+  html:not([data-tv]) [data-card-context-source] :where(h2, h3, a, p, img) {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  html:not([data-tv]) .card-context-menu {
+    top: var(--context-top);
+    right: var(--context-right);
+    bottom: var(--context-bottom);
+    left: var(--context-left);
+    margin: auto;
+    height: max-content;
+    padding: 8px;
+    border-radius: 16px;
+    font-size: 14px;
+  }
+  html:not([data-tv]) .card-context-menu > :is(button, a) {
+    min-height: 46px;
+    border-radius: 9px;
+  }
+}
+
+@media (max-width: 600px) and (orientation: portrait) and (pointer: coarse) {
+  html:not([data-tv]) .card-context-menu {
+    top: auto;
+    width: auto;
+    margin: 0;
+    max-height: min(75dvh, calc(100dvh - var(--context-top) - var(--context-bottom)));
+  }
 }

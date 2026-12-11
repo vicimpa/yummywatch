@@ -77,6 +77,8 @@ rustPlatform.buildRustPackage {
   '';
 
   postInstall = ''
+    mkdir -p "$out/lib/YummyWatch/upscaling"
+    cp src-tauri/src/native_video/shaders/* "$out/lib/YummyWatch/upscaling/"
     install -Dm644 src-tauri/icons/icon.png \
       $out/share/icons/hicolor/512x512/apps/yummywatch.png
     install -Dm644 public/OFL.txt \

@@ -304,8 +304,12 @@ it('keeps a focused search field read-only until OK and locks it again when the 
   press('Enter');
   expect(input.readOnly).toBe(false);
   expect(document.activeElement).toBe(input);
+  expect(press('Enter')).toBe(false);
   expect(onSubmit).not.toHaveBeenCalled();
   fireEvent.keyUp(input, { key: 'Enter' });
+  expect(press('ArrowDown')).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect(input.readOnly).toBe(false);
 
   window.dispatchEvent(new Event('yumiwatch:tv-ime-hidden'));
   expect(input.readOnly).toBe(true);

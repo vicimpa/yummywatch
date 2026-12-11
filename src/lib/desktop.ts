@@ -10,11 +10,20 @@ export const isDesktop = () => isTauri();
 export interface DesktopInfo {
   platform: 'macos' | 'windows' | 'linux' | 'android' | 'ios';
   nativeMpv?: boolean;
+  phoneInsets?: [number, number, number, number] | null;
 }
 
 export const isDesktopWindow = () => isDesktop() && !document.documentElement.dataset.mobile;
 
 let desktop: DesktopInfo | undefined;
+
+function applyPhoneInsets(insets: DesktopInfo['phoneInsets']) {
+  if (!insets) return;
+  const { style } = document.documentElement;
+  (['top', 'right', 'bottom', 'left'] as const).forEach((side, index) =>
+    style.setProperty(`--android-inset-${side}`, `${insets[index] / window.devicePixelRatio}px`)
+  );
+}
 
 export const hasAndroidMpv = () => desktop?.platform === 'android' && desktop.nativeMpv === true;
 
@@ -62,7 +71,7 @@ export function handleDesktopLinkClick(event: MouseEvent) {
 
 export async function initializeDesktop() {
   if (!isDesktop()) return;
-  if (/\bYummyWatchTV\b/.test(navigator.userAgent)) {
+  if (import.meta.env.MODE === 'android-tv' || /\bYummyWatchTV\b/.test(navigator.userAgent)) {
     Object.assign(document.documentElement.dataset, {
       tv: 'true',
       motion: 'off',
@@ -85,7 +94,12 @@ export async function initializeDesktop() {
       : navigator.platform.startsWith('Win')
         ? 'windows'
         : 'linux';
+  if (mobile === 'android')
+    window.addEventListener('yumiwatch:android-insets', event =>
+      applyPhoneInsets((event as CustomEvent<DesktopInfo['phoneInsets']>).detail)
+    );
   desktop = await invoke<DesktopInfo>('desktop_info');
+  applyPhoneInsets(desktop.phoneInsets);
   if (desktop.platform === 'android' || desktop.platform === 'ios') {
     delete document.documentElement.dataset.desktop;
     document.documentElement.dataset.mobile = desktop.platform;

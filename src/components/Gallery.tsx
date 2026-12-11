@@ -200,21 +200,23 @@ export const Gallery: FC<TGalleryProps> = ({ active = true, liveWatch }) => {
             <Poster key={feature.anime_id} anime={feature} large />
           </div>
           <div class="gallery-feature-copy">
-            <p class="eyebrow">СЛУЧАЙНОЕ АНИМЕ</p>
-            <h2 aria-live="polite">{feature.title}</h2>
-            <div class="gallery-feature-meta">
-              {feature.rating?.average ? (
-                <span class="hero-score">★ {feature.rating.average.toFixed(1)}</span>
-              ) : null}
-              <span>{feature.year}</span>
-              <span>{feature.type?.name}</span>
-              {feature.episodes?.aired ? <span>{feature.episodes.aired} серий</span> : null}
+            <div class="gallery-feature-summary">
+              <p class="eyebrow">СЛУЧАЙНОЕ АНИМЕ</p>
+              <h2 aria-live="polite">{feature.title}</h2>
+              <div class="gallery-feature-meta">
+                {feature.rating?.average ? (
+                  <span class="hero-score">★ {feature.rating.average.toFixed(1)}</span>
+                ) : null}
+                <span>{feature.year}</span>
+                <span>{feature.type?.name}</span>
+                {feature.episodes?.aired ? <span>{feature.episodes.aired} серий</span> : null}
+              </div>
+              <p class="gallery-feature-description">
+                {plainText(feature.description) ||
+                  feature.genres?.map(genre => genre.title).join(' · ') ||
+                  'Открой карточку, чтобы узнать больше об аниме.'}
+              </p>
             </div>
-            <p class="gallery-feature-description">
-              {plainText(feature.description) ||
-                feature.genres?.map(genre => genre.title).join(' · ') ||
-                'Открой карточку, чтобы узнать больше об аниме.'}
-            </p>
             <div class="gallery-feature-actions">
               <ButtonLink
                 href={`#/anime/${feature.anime_id}?view=${resume ? 'watch&play=1' : 'anime-about'}`}
@@ -222,7 +224,7 @@ export const Gallery: FC<TGalleryProps> = ({ active = true, liveWatch }) => {
                 variant="primary"
               >
                 <Icon name={resume ? 'play' : 'arrow'} size={18} />
-                {resume ? `Продолжить · серия ${resume.episode}` : 'Подробнее'}
+                <span>{resume ? `Продолжить · серия ${resume.episode}` : 'Подробнее'}</span>
               </ButtonLink>
               <Button
                 class="gallery-random"

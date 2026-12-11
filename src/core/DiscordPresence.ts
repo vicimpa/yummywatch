@@ -17,7 +17,7 @@ export type DiscordActivity = {
   details: string;
   state: string;
   animeUrl?: string;
-  largeImage?: string;
+  poster?: string;
   timestamps?: { start: number; end: number };
 };
 
@@ -69,10 +69,12 @@ export class DiscordPresence {
       .replace(/^озвучка\s+/iu, '')
       .replace(/\s+/gu, ' ');
     const activity: DiscordActivity = {
+      // Discord uses Playing activities to show an application badge in voice channels.
+      type: 0,
       details: dubbing ? `${this.anime.title} (${dubbing})` : this.anime.title,
       state: `Серия ${this.video.number} · ${this.status}`,
       animeUrl: `https://ru.yummyani.me/catalog/item/${encodeURIComponent(this.anime.anime_url)}`,
-      largeImage: this.poster || undefined,
+      poster: this.poster || undefined,
     };
 
     if (

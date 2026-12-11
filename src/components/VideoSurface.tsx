@@ -11,9 +11,7 @@ import { usePlaybackWakeLock } from '~/hooks/usePlaybackWakeLock';
 import {
   NativePlayback,
   setPictureInPictureUnavailable,
-  usesAndroidNativePlayback,
-  usesDesktopNativeSurface,
-  usesMacNativePlayback,
+  usesNativePlayback,
   type PictureInPictureControls,
 } from '~/lib/native-playback';
 import type { PlaybackMedia } from '~/lib/playback-media';
@@ -31,7 +29,7 @@ import { PlaybackLoader, PlaybackPreview } from './PlaybackLoader';
 import { PictureInPictureButton } from './PictureInPictureButton';
 import { StreamMedia } from './StreamMedia';
 import { VideoControls } from './VideoControls';
-import { Button } from '~/ui';
+import { Button, Icon } from '~/ui';
 
 export const STREAM_STALL_TIMEOUT_MS = 20000;
 export const STREAM_ERROR_DELAY_MS = 1500;
@@ -140,8 +138,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
   );
 
   const [reload, setReload] = useState(0);
-  const macNative = import.meta.env.VITE_NATIVE_VIDEO_ONLY === 'true' || usesMacNativePlayback();
-  const native = macNative || usesDesktopNativeSurface() || usesAndroidNativePlayback();
+  const native = usesNativePlayback();
   useLayoutEffect(() => {
     if (!native || background) return;
     const root = document.documentElement;
@@ -171,13 +168,14 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
   const activeSlot = useRef(0),
     actualStream = useRef(stream);
   const cancelSwitch = useRef<() => void>();
+  const replacement = useRef<{ slot: number; onLiveFailure?: () => void }>();
   const readySlots = useRef(new Set<number>());
   const pendingSlots = useRef(new Set<number>());
   const [error, setError] = useState(''),
     [loading, setLoading] = useState(true);
   const [position, setPosition] = useState(start),
     [discovered, setDiscovered] = useState<SkipMarkers>({});
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string; kind: 'skip' | 'quality' }>();
   const [skipStart, setSkipStart] = useState<{ key: string; position: number }>();
   const [completed, setCompleted] = useState(false),
     [playing, setPlaying] = useState(false),
@@ -217,18 +215,23 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
     cancelSwitch.current = undefined;
 
     const slot = activeSlot.current;
+    const pendingFailure = replacement.current?.onLiveFailure;
+    readySlots.current.delete(1 - slot);
+    pendingSlots.current.delete(1 - slot);
 
     if (stream.quality === actualStream.current.quality) {
+      replacement.current = undefined;
       if (stream.url !== actualStream.current.url) {
         readySlots.current.delete(slot);
         setLoading(true);
         setError('');
-      }
+      } else pendingFailure?.();
       actualStream.current = stream;
       setSwitching(false);
       setLayers(slot === 0 ? [stream, undefined] : [undefined, stream]);
       media.current?.dispatchEvent(new Event('yumiwatch:quality'));
     } else {
+      replacement.current = { slot: 1 - slot, onLiveFailure: pendingFailure };
       setSwitching(true);
       setLayers(slot === 0 ? [actualStream.current, stream] : [stream, actualStream.current]);
     }
@@ -247,6 +250,9 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
 
         return;
       }
+      if (replacement.current?.slot !== slot) return;
+      const liveFailure = replacement.current.onLiveFailure;
+      replacement.current = undefined;
       cancelSwitch.current?.();
       cancelSwitch.current = undefined;
       setSwitching(false);
@@ -255,10 +261,13 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
           ? [actualStream.current, undefined]
           : [undefined, actualStream.current]
       );
-      setNotice('Не удалось сменить качество. Продолжаем в текущем.');
-      onQualityError?.(actualStream.current);
+      if (liveFailure) liveFailure();
+      else if (!error && !videos[activeSlot.current].current?.error) {
+        setNotice({ text: 'Не удалось сменить качество. Продолжаем в текущем.', kind: 'quality' });
+        onQualityError?.(actualStream.current);
+      }
     },
-    [videos, onQualityError]
+    [videos, onQualityError, error]
   );
 
   const layerReady = useCallback(
@@ -271,7 +280,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
 
         return;
       }
-      if (cancelSwitch.current) return;
+      if (cancelSwitch.current || replacement.current?.slot !== slot) return;
 
       const live = videos[activeSlot.current].current!,
         next = videos[slot].current!,
@@ -286,7 +295,8 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
       const commit = () => {
         if (cancelled) return;
         const muted = live.muted,
-          playing = !live.paused;
+          playing =
+            live.error || replacement.current?.onLiveFailure ? saved.current.playing : !live.paused;
 
         live.muted = true;
         next.muted = muted;
@@ -297,12 +307,20 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
         actualStream.current = target;
         media.current = next;
         cancelSwitch.current = undefined;
+        replacement.current = undefined;
         setActive(slot);
         setSwitching(false);
+        setLoading(false);
+        setError('');
         setLayers(slot === 0 ? [target, undefined] : [undefined, target]);
+        if (playing && next.paused) void next.play().catch(() => {});
       };
-      stop = warmQualitySwitch(live, next, commit, () =>
-        layerFailed(slot, new Error('Не удалось подготовить выбранное качество.'))
+      stop = warmQualitySwitch(
+        live,
+        next,
+        commit,
+        () => layerFailed(slot, new Error('Не удалось подготовить выбранное качество.')),
+        () => (live.error || replacement.current?.onLiveFailure ? saved.current.time : undefined)
       );
     },
     [videos, layers, media, layerFailed]
@@ -328,7 +346,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
   useEffect(() => {
     if (!notice) return;
 
-    const timer = setTimeout(() => setNotice(''), 3000);
+    const timer = setTimeout(() => setNotice(undefined), notice.kind === 'skip' ? 2200 : 3000);
 
     return () => clearTimeout(timer);
   }, [notice]);
@@ -341,7 +359,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
     setCompleted(false);
     setCancelledNext(false);
     setDiscovered({});
-    setNotice('');
+    setNotice(undefined);
   }, [identity]);
 
   useEffect(() => {
@@ -357,7 +375,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
     const video = media.current;
     if (!video) return;
     let disposed = false,
-      ready = video.readyState >= 2 && readySlots.current.has(active),
+      ready = !video.error && readySlots.current.has(active),
       broken = false;
     let lastMediaTime = video.currentTime;
     let lastAdvancingAt = 0;
@@ -374,6 +392,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
 
     const recovered = () => {
       if (disposed || video.error || activeSlot.current !== active) return;
+      if (replacement.current) replacement.current.onLiveFailure = undefined;
       broken = false;
       ready = true;
       readySlots.current.add(active);
@@ -558,7 +577,10 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
         return;
       }
       if (!automatic) video.dispatchEvent(new Event('yumiwatch:manual-seek'));
-      setNotice(marker.kind === 'opening' ? 'Опенинг пропущен' : 'Титры пропущены');
+      setNotice({
+        text: marker.kind === 'opening' ? 'Опенинг пропущен' : 'Титры пропущены',
+        kind: 'skip',
+      });
       emit(
         'skip',
         { kind: marker.kind, from, to, automatic },
@@ -650,6 +672,10 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
       if (completion.current || mediaAtEnd(video)) {
         finish();
 
+        return;
+      }
+      if (replacement.current) {
+        replacement.current.onLiveFailure = failed;
         return;
       }
       broken = true;
@@ -757,7 +783,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
     video.textTracks?.addEventListener?.('addtrack', tracksChanged);
     emit('sourcechange');
     if (video.readyState >= 1 && (video.currentSrc || video.getAttribute?.('src'))) restore();
-    if (!ready) armStall();
+    if (!ready || (!video.paused && video.readyState < 3)) armStall();
 
     return () => {
       clearStall();
@@ -830,7 +856,6 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
   const cancelSkip = useCallback(() => {
     skipped.current.add(skipKey);
     refreshAction(value => value + 1);
-    setNotice('Автопропуск отменён');
   }, [skipKey]);
 
   const skipNow = useCallback(
@@ -849,7 +874,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
     retry();
   }, [retry]);
   const skipLabel =
-    marker && !loading && !error
+    marker && !completed && !loading && !error && !seeking
       ? marker.kind === 'opening'
         ? 'Пропустить опенинг'
         : 'Пропустить титры'
@@ -874,7 +899,9 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
           start: () =>
             slot === activeSlot.current
               ? saved.current.time
-              : media.current?.currentTime || saved.current.time,
+              : media.current && !media.current.error
+                ? media.current.currentTime
+                : saved.current.time,
           onPending: (pending: boolean) => {
             if (pending) pendingSlots.current.add(slot);
             else pendingSlots.current.delete(slot);
@@ -899,7 +926,6 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
       {(loading || error) && loadingImage && <PlaybackPreview src={loadingImage} />}
       {!background && (
         <VideoControls
-          native={macNative}
           localMedia={stream.offline}
           onBack={onBack}
           backLabel={backLabel}
@@ -948,6 +974,7 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
           {error && (
             <>
               {sourcePicker}
+              {quality}
               <Button onClick={reloadStream} variant="primary" data-nav-primary>
                 Повторить загрузку
               </Button>
@@ -984,11 +1011,20 @@ export const VideoSurface: FC<TVideoSurfaceProps> = ({
           onComplete={skipAutomatically}
         />
       ) : null}
-      {notice && !marker && (
-        <span class="native-skip-notice" role="status">
-          {notice}
-        </span>
-      )}
+      {!background &&
+        notice &&
+        !nextAction &&
+        !loading &&
+        !error &&
+        (notice.kind === 'skip' ? !skipLabel : !marker) && (
+          <span
+            class={`native-skip-notice ${notice.kind === 'quality' ? 'is-quality' : ''}`}
+            role="status"
+          >
+            {notice.kind === 'skip' && <Icon name="check" size={16} />}
+            {notice.text}
+          </span>
+        )}
     </div>
   );
 };

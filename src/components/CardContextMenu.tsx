@@ -2,7 +2,7 @@ import { animeSiteUrl } from '~/lib/content-links';
 import { AppLink } from '~/ui/AppLink';
 import { createPortal } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cardContext } from '~/lib/card-context';
+import { cardContext, installCardLongPress } from '~/lib/card-context';
 import { useLibrary, useSession } from '~/lib/hooks';
 import { removeContinue, setAnimeList, toggleFavorite } from '~/lib/library';
 import { WATCH_LISTS } from '~/lib/lists';
@@ -38,6 +38,7 @@ export function CardContextMenu() {
   };
 
   useEffect(() => {
+    const releaseLongPress = installCardLongPress();
     const suppress = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
 
@@ -55,6 +56,7 @@ export function CardContextMenu() {
     };
     document.addEventListener('contextmenu', suppress);
     return () => {
+      releaseLongPress();
       document.removeEventListener('contextmenu', suppress);
       cardContext.value = null;
     };
@@ -66,8 +68,14 @@ export function CardContextMenu() {
     if (!request || !menu.current) return;
     const element = menu.current;
     const rect = element.getBoundingClientRect();
-    element.style.left = `${Math.max(8, Math.min(request.x, innerWidth - rect.width - 8))}px`;
-    element.style.top = `${Math.max(8, Math.min(request.y, innerHeight - rect.height - 8))}px`;
+    element.style.setProperty(
+      '--context-x',
+      `${Math.max(8, Math.min(request.x, innerWidth - rect.width - 8))}px`
+    );
+    element.style.setProperty(
+      '--context-y',
+      `${Math.max(8, Math.min(request.y, innerHeight - rect.height - 8))}px`
+    );
     const target = returningFromLists.current
       ? listTrigger.current
       : element.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)');
@@ -157,7 +165,6 @@ export function CardContextMenu() {
       data-card-context-menu
       role="menu"
       aria-label={`Действия с «${anime.title}»`}
-      style={{ left: request.x, top: request.y }}
       onContextMenu={event => {
         event.preventDefault();
         event.stopPropagation();

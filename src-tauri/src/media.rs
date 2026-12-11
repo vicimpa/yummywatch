@@ -15,6 +15,7 @@ use tokio::sync::Mutex;
 use url::Url;
 
 const CHUNK: u64 = 8 * 1024 * 1024;
+const SESSION_IDLE: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Copy)]
 enum Cdn {
@@ -173,13 +174,14 @@ fn bounded_range(raw: Option<&str>) -> Result<String> {
 impl Media {
     #[cfg(desktop)]
     pub async fn resource_url(&self, session: &str, resource: &str) -> Option<Url> {
-        self.sessions
-            .lock()
-            .await
-            .get(session)?
-            .resources
-            .get(resource)
-            .cloned()
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions.get_mut(session)?;
+        let url = session.resources.get(resource)?.clone();
+        // Reading from the playback cache does not pass through `relay`.
+        if session.used.elapsed() < SESSION_IDLE {
+            session.used = Instant::now();
+        }
+        Some(url)
     }
 
     pub async fn register(&self, mut result: Value) -> Result<Value> {
@@ -193,7 +195,7 @@ impl Media {
         #[cfg(desktop)]
         let source = result["videoId"].is_u64().then(|| result.clone());
         let mut sessions = self.sessions.lock().await;
-        sessions.retain(|_, session| session.used.elapsed() < Duration::from_secs(180));
+        sessions.retain(|_, session| session.used.elapsed() < SESSION_IDLE);
         #[cfg(desktop)]
         if let Some(past) = source.as_ref().and_then(|source| {
             sessions.values_mut().find(|session| {
@@ -327,7 +329,7 @@ impl Media {
             let resource = token();
             session.hls_playlists.insert(resource.clone(), master);
             let mut sessions = self.sessions.lock().await;
-            sessions.retain(|_, session| session.used.elapsed() < Duration::from_secs(180));
+            sessions.retain(|_, session| session.used.elapsed() < SESSION_IDLE);
             sessions.insert(id.clone(), session);
             return Ok(format!("yumiwatch-media://localhost/media/{id}/{resource}"));
         }
@@ -377,7 +379,7 @@ impl Media {
             let mut sessions = self.sessions.lock().await;
             let session = sessions
                 .get_mut(session)
-                .filter(|s| s.used.elapsed() < Duration::from_secs(180))
+                .filter(|s| s.used.elapsed() < SESSION_IDLE)
                 .ok_or("Сессия просмотра истекла.")?;
             #[cfg(any(desktop, target_os = "android"))]
             if let Some(playlist) = session.hls_playlists.get(resource) {
@@ -437,6 +439,12 @@ impl Media {
                 &client
             };
             let mut request = client.request(method.clone(), url.clone());
+            if headers
+                .get("cache-control")
+                .is_some_and(|value| value == "no-cache")
+            {
+                request = request.header("Cache-Control", "no-cache");
+            }
             if !streamed_fragment {
                 request = request.timeout(Duration::from_secs(25));
             }
@@ -580,6 +588,34 @@ mod tests {
             .register(json!({"streams":[{"url":"https://127.0.0.1/private"}]}))
             .await
             .is_err());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn cache_reads_keep_the_registered_stream_active_until_it_expires() {
+        let media = Media::default();
+        let result = media
+            .register(json!({"provider":"Kodik","videoId":1,"streams":[{
+                "url":"https://edge.solodcdn.com/episode/360.m3u8","type":"hls"
+            }]}))
+            .await
+            .unwrap();
+        let path = result["streams"][0]["url"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("media/")
+            .unwrap();
+        let (id, resource) = path.split_once('/').unwrap();
+        let idle = Instant::now() - Duration::from_secs(120);
+        media.sessions.lock().await.get_mut(id).unwrap().used = idle;
+        assert!(media.resource_url(id, "unknown").await.is_none());
+        assert_eq!(media.sessions.lock().await[id].used, idle);
+        assert!(media.resource_url(id, resource).await.is_some());
+        assert!(media.sessions.lock().await[id].used > idle);
+        let expired = Instant::now() - SESSION_IDLE;
+        media.sessions.lock().await.get_mut(id).unwrap().used = expired;
+        assert!(media.resource_url(id, resource).await.is_some());
+        assert_eq!(media.sessions.lock().await[id].used, expired);
     }
 
     #[cfg(desktop)]

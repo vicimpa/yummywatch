@@ -1,6 +1,7 @@
 mod protocol;
 mod relay;
 
+use crate::upscale::{resource_directory, SharpenSetting, UpscaleMode};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
@@ -44,81 +45,6 @@ pub enum Request {
     Close {
         id: u32,
     },
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum UpscaleMode {
-    #[default]
-    Default,
-    EwaLanczos,
-    Fsr,
-    Anime4k,
-    Fsrcnnx,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SharpenLevel {
-    Off,
-    Moderate,
-    Strong,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub enum SharpenSetting {
-    Level(SharpenLevel),
-    Legacy(bool),
-}
-
-struct UpscaleOptions {
-    scale: &'static CStr,
-    shader: Option<CString>,
-    sharpen: Option<CString>,
-    strong: bool,
-}
-
-impl UpscaleMode {
-    fn options(
-        self,
-        window: &tauri::WebviewWindow,
-        sharpen: Option<SharpenSetting>,
-    ) -> UpscaleOptions {
-        let level = match sharpen {
-            Some(SharpenSetting::Level(level)) => level,
-            Some(SharpenSetting::Legacy(true)) => SharpenLevel::Moderate,
-            _ => SharpenLevel::Off,
-        };
-        let shader_path = |name| {
-            let path = window
-                .path()
-                .resource_dir()
-                .ok()?
-                .join("upscaling")
-                .join(name);
-            CString::new(path.as_os_str().as_encoded_bytes()).ok()
-        };
-        let shader = match self {
-            Self::Default | Self::EwaLanczos => None,
-            Self::Fsr => Some("FSR.glsl"),
-            Self::Anime4k => Some("Anime4K_Upscale_CNN_x2_S.glsl"),
-            Self::Fsrcnnx => Some("FSRCNNX_x2_8-0-4-1.glsl"),
-        }
-        .and_then(shader_path);
-        UpscaleOptions {
-            scale: if matches!(self, Self::Default) {
-                c"lanczos"
-            } else {
-                c"ewa_lanczos"
-            },
-            shader,
-            sharpen: (!matches!(level, SharpenLevel::Off))
-                .then_some("UpscaleSharpen.glsl")
-                .and_then(shader_path),
-            strong: matches!(level, SharpenLevel::Strong),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -206,6 +132,8 @@ pub struct Snapshot {
     buffering: bool,
     ended: bool,
     failure: bool,
+    #[serde(rename = "transportFailure")]
+    transport_failure: bool,
     paused: Option<bool>,
 }
 
@@ -215,6 +143,7 @@ extern "C" {
         webview: *mut c_void,
         library: *const c_char,
         url: *const c_char,
+        thumbnail_url: *const c_char,
         caption: *const c_char,
         kind: *const c_char,
         referrer: *const c_char,
@@ -223,7 +152,6 @@ extern "C" {
         scale: *const c_char,
         shader: *const c_char,
         sharpen: *const c_char,
-        strong: bool,
         error: *mut *const c_char,
     ) -> *mut c_void;
     fn yw_video_close(player: *mut c_void);
@@ -262,7 +190,6 @@ extern "C" {
         scale: *const c_char,
         shader: *const c_char,
         sharpen: *const c_char,
-        strong: bool,
     );
     fn yw_video_flag(player: *mut c_void, name: *const c_char, value: i32);
     fn yw_video_number(player: *mut c_void, name: *const c_char, value: f64);
@@ -273,7 +200,10 @@ pub fn check_bundled_library() -> bool {
     unsafe { yw_video_check_bundled_library(&protocol::MEDIA_IO) }
 }
 
-struct Player(NonNull<c_void>);
+struct Player {
+    handle: NonNull<c_void>,
+    transport: Option<protocol::PlaybackTransport>,
+}
 
 impl Player {
     fn poll(
@@ -282,7 +212,7 @@ impl Player {
         geometry: Option<Geometry>,
         visible: Option<bool>,
     ) -> Snapshot {
-        let player = self.0.as_ptr();
+        let player = self.handle.as_ptr();
         let rect = geometry.and_then(Geometry::bounds);
         // Player and WebView pointers are used only on the AppKit main thread.
         unsafe {
@@ -312,6 +242,10 @@ impl Player {
             }
             let mut raw = RawSnapshot::default();
             yw_video_snapshot(player, &mut raw);
+            let transport_failure = self
+                .transport
+                .as_ref()
+                .is_some_and(protocol::PlaybackTransport::failed);
             Snapshot {
                 position: raw.position,
                 duration: raw.duration,
@@ -320,7 +254,8 @@ impl Player {
                 seeking: raw.seeking != 0,
                 buffering: raw.buffering != 0,
                 ended: raw.ended != 0,
-                failure: raw.failure != 0,
+                failure: raw.failure != 0 || transport_failure,
+                transport_failure,
                 paused: (raw.paused >= 0).then_some(raw.paused != 0),
             }
         }
@@ -329,7 +264,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        unsafe { yw_video_close(self.0.as_ptr()) }
+        unsafe { yw_video_close(self.handle.as_ptr()) }
     }
 }
 
@@ -416,6 +351,10 @@ pub async fn native_video(
             let backend = window.state::<crate::backend::Backend>();
             protocol::init(&backend);
             let (url, kind) = player_url(&backend, &url, kind).await?;
+            let transport = match kind {
+                Kind::Hls => protocol::PlaybackTransport::track(&url),
+                _ => None,
+            };
             let preview = if let Some(preview) = preview {
                 player_url(&backend, &preview.url, preview.kind).await.ok()
             } else {
@@ -425,7 +364,8 @@ pub async fn native_video(
                 .as_deref()
                 .map(|url| protocol::url(url, "vtt"))
                 .transpose()?;
-            let upscale = upscale.options(&window, sharpen);
+            let directory = resource_directory(&window);
+            let upscale = upscale.options(directory.as_deref(), sharpen);
             for_view(&window, move |view| {
                 PLAYERS.with(|players| {
                     let mut players = players.borrow_mut();
@@ -446,10 +386,12 @@ pub async fn native_video(
                     let library: Option<CString> = None;
                     let mut error = ptr::null();
                     let referrer = crate::providers::native_aksor_referrer(&url);
+                    let load_url = transport.as_ref().map_or(&url, |(url, _)| url);
                     let player = unsafe {
                         yw_video_open(
                             view,
                             library.as_ref().map_or(ptr::null(), |path| path.as_ptr()),
+                            load_url.as_ptr(),
                             url.as_ptr(),
                             caption.as_ref().map_or(ptr::null(), |url| url.as_ptr()),
                             kind.demuxer().as_ptr(),
@@ -459,7 +401,6 @@ pub async fn native_video(
                             upscale.scale.as_ptr(),
                             upscale.shader.as_deref().map_or(ptr::null(), CStr::as_ptr),
                             upscale.sharpen.as_deref().map_or(ptr::null(), CStr::as_ptr),
-                            upscale.strong,
                             &mut error,
                         )
                     };
@@ -480,7 +421,13 @@ pub async fn native_video(
                             );
                         }
                     }
-                    players.insert(id, Player(player));
+                    players.insert(
+                        id,
+                        Player {
+                            handle: player,
+                            transport: transport.map(|(_, watch)| watch),
+                        },
+                    );
                     Ok(None)
                 })
             })?
@@ -494,7 +441,8 @@ pub async fn native_video(
             upscale,
             sharpen,
         } => {
-            let upscale = upscale.map(|mode| mode.options(&window, sharpen));
+            let upscale =
+                upscale.map(|mode| mode.options(resource_directory(&window).as_deref(), sharpen));
             for_view(&window, move |_| {
                 PLAYERS.with(|players| {
                     let players = players.borrow();
@@ -502,18 +450,17 @@ pub async fn native_video(
                     if let Some(upscale) = upscale {
                         unsafe {
                             yw_video_upscale(
-                                player.0.as_ptr(),
+                                player.handle.as_ptr(),
                                 upscale.scale.as_ptr(),
                                 upscale.shader.as_deref().map_or(ptr::null(), CStr::as_ptr),
                                 upscale.sharpen.as_deref().map_or(ptr::null(), CStr::as_ptr),
-                                upscale.strong,
                             );
                         }
                     }
                     ACTIVE.with(|current| match active {
                         Some(true) if current.get().is_none_or(|previous| id >= previous) => {
                             current.set(Some(id));
-                            unsafe { yw_video_attach_picture_in_picture(player.0.as_ptr()) };
+                            unsafe { yw_video_attach_picture_in_picture(player.handle.as_ptr()) };
                         }
                         Some(false) if current.get() == Some(id) => {
                             current.set(None);
@@ -539,7 +486,7 @@ pub async fn native_video(
                     unsafe {
                         yw_video_picture_in_picture(
                             view,
-                            player.map_or(ptr::null_mut(), |player| player.0.as_ptr()),
+                            player.map_or(ptr::null_mut(), |player| player.handle.as_ptr()),
                             enabled,
                         )
                     }
@@ -626,9 +573,14 @@ pub async fn native_video_frame(
                     let context = Box::into_raw(Box::new(sender)).cast();
                     unsafe {
                         if let Some(seconds) = seconds {
-                            yw_video_thumbnail(player.0.as_ptr(), seconds, context, complete_frame);
+                            yw_video_thumbnail(
+                                player.handle.as_ptr(),
+                                seconds,
+                                context,
+                                complete_frame,
+                            );
                         } else {
-                            yw_video_frame(player.0.as_ptr(), context, complete_frame);
+                            yw_video_frame(player.handle.as_ptr(), context, complete_frame);
                         }
                     }
                 }

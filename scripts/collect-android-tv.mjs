@@ -22,6 +22,8 @@ for (const entry of await readdir(root, { recursive: true, withFileTypes: true }
     continue;
   const path = join(entry.parentPath, entry.name);
   const contents = new Set(run('unzip', '-Z1', path).split('\n'));
+  if ([...contents].some(name => name.startsWith('assets/upscaling/') && name.endsWith('.glsl')))
+    throw new Error(`Android TV APK contains upscaling shaders: ${path}`);
   const abis = new Set(
     [...contents]
       .filter(name => /^lib\/[^/]+\/[^/]+\.so$/.test(name))

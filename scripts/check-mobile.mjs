@@ -31,6 +31,7 @@ const styles = (
       'desktop.css',
       'interaction.css',
       'touch.css',
+      'components/CardContextMenu.css',
     ].map(file => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8'))
   )
 ).join('\n');
@@ -237,7 +238,27 @@ for (const engine of [chromium, webkit]) {
         await page.addStyleTag({ content: styles });
         await page.addScriptTag({ content: bundle });
         await page.getByRole('heading', { name: 'Каталог', exact: true }).waitFor();
-        await page.getByRole('region', { name: 'Выбранное аниме' }).waitFor();
+        const feature = page.getByRole('region', { name: 'Выбранное аниме' });
+        await feature.waitFor();
+        if (viewport.width <= 760) {
+          const card = await feature.boundingBox();
+          const poster = await feature.locator('.gallery-feature-poster').boundingBox();
+          const actions = await feature.locator('.gallery-feature-actions > *').all();
+          assert.equal(actions.length, 3);
+          const boxes = await Promise.all(actions.map(action => action.boundingBox()));
+          for (const box of boxes) {
+            assert.ok(
+              box &&
+                box.width >= 44 &&
+                box.height >= 44 &&
+                box.x >= card.x &&
+                box.x + box.width <= card.x + card.width &&
+                box.y >= poster.y + poster.height &&
+                Math.abs(box.y - boxes[0].y) < 1,
+              'Random anime actions must fit in one row beneath the poster'
+            );
+          }
+        }
 
         const checkGeometry = async label => {
           const geometry = await page.evaluate(() => {
@@ -286,6 +307,8 @@ for (const engine of [chromium, webkit]) {
           );
 
           const main = page.locator('.media-scroll');
+          const initialRequest = paginationOffsets.lastIndexOf(0);
+          assert.notEqual(initialRequest, -1, 'Catalog did not request its first page');
 
           for (const count of [48, 72, 96]) {
             await main.evaluate(element => {
@@ -326,7 +349,7 @@ for (const engine of [chromium, webkit]) {
               `Appending cards leaves scrolling pinned to the end: ${JSON.stringify(after)}`
             );
             assert.deepEqual(
-              paginationOffsets,
+              paginationOffsets.slice(initialRequest),
               Array.from({ length: count / 24 }, (_, index) => index * 24),
               'Page append triggers another request without scrolling'
             );
@@ -363,29 +386,108 @@ for (const engine of [chromium, webkit]) {
         });
         if (phone) {
           const navigation = page.getByRole('navigation', { name: 'Основные разделы' });
+          const activeTab = name =>
+            navigation
+              .getByRole('link', { name, exact: true })
+              .and(navigation.locator('[aria-current=page]'));
+          const sendTouch = (target, type, x = 0, y = 0) =>
+            target.evaluate(
+              (element, { type, x, y }) => {
+                const touch = {
+                  target: element,
+                  identifier: 1,
+                  clientX: innerWidth / 2 + x,
+                  clientY: innerHeight / 2 + y,
+                };
+                const touchEvent = new Event(type, { bubbles: true, cancelable: true });
+                Object.defineProperties(touchEvent, {
+                  touches: { value: type === 'touchend' ? [] : [touch] },
+                  changedTouches: { value: [touch] },
+                });
+                return !element.dispatchEvent(touchEvent);
+              },
+              { type, x, y }
+            );
+          const swipe = async (target, x, y) => {
+            await sendTouch(target, 'touchstart');
+            await sendTouch(target, 'touchmove', x, y);
+            return sendTouch(target, 'touchend', x, y);
+          };
 
           await navigation.waitFor();
+          assert.deepEqual(await navigation.getByRole('link').allTextContents(), [
+            'Каталог',
+            'Все аниме',
+            'Поиск',
+            'Расписание',
+            'Настройки',
+          ]);
+          assert.equal(await navigation.getByRole('button').count(), 0);
+          assert.equal(await page.locator('.navigation-sidebar, .media-nav').count(), 0);
           for (const control of await navigation.locator('a,button').all()) {
             const box = await control.boundingBox();
+            const label = await control.locator('span').boundingBox();
 
             assert.ok(
               box && box.width >= 44 && box.height >= 44,
               'Navigation touch target below 44px'
             );
+            assert.ok(
+              label && label.x >= box.x - 1 && label.x + label.width <= box.x + box.width + 1,
+              'Navigation label overflows its tab'
+            );
           }
-          await navigation.getByRole('link', { name: 'Поиск', exact: true }).click();
+          const main = page.locator('.media-scroll');
+          const card = resume.locator('[data-card-context-source]').first();
+          assert.equal(await swipe(main, 5, -96), false, 'Vertical scrolling claimed as a swipe');
+          if (viewport.width === 390)
+            assert.equal(await swipe(card, -90, 0), false, 'Horizontal shelf lost its own gesture');
+          await sendTouch(card, 'touchstart');
+          const menu = page.getByRole('menu', { name: /^Действия с/ });
+          await menu.waitFor();
+          assert.equal(await sendTouch(card, 'touchend'), true, 'Long press also opened the title');
+          assert.equal(
+            await card.evaluate(element =>
+              element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+            ),
+            false,
+            'A synthetic click escaped the long press'
+          );
+          const menuBox = await menu.boundingBox();
+          const menuInsets = await menu.evaluate(element => {
+            const { top, right, bottom, left, maxHeight } = getComputedStyle(element);
+            return { top, right, bottom, left, maxHeight };
+          });
+          assert.ok(
+            menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= viewport.height + 1,
+            `Context menu is clipped: ${JSON.stringify({ menuBox, menuInsets })}`
+          );
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'hidden' });
+
+          assert.equal(await swipe(main, -90, 2), true);
+          await activeTab('Все аниме').waitFor();
+          if (viewport.width === 390) await page.locator('[data-total-items="24"]').waitFor();
+          assert.equal(await swipe(navigation, -90, 2), true);
+          await activeTab('Поиск').waitFor();
+          assert.equal(await page.locator('html').getAttribute('data-page-direction'), 'forward');
+          assert.equal(await swipe(navigation, -90, 2), true);
+          await activeTab('Расписание').waitFor();
+          assert.equal(await swipe(navigation, -90, 2), true);
+          await activeTab('Настройки').waitFor();
+          assert.equal(await swipe(navigation, 90, 2), true);
+          await activeTab('Расписание').waitFor();
+          assert.equal(await swipe(navigation, 90, 2), true);
+          await activeTab('Поиск').waitFor();
+          assert.equal(await page.locator('html').getAttribute('data-page-direction'), 'back');
           await page.locator('#anime-search').fill('Маомао');
           await checkGeometry('search');
-          await navigation.getByRole('button', { name: 'Открыть меню' }).click();
-          await page
-            .getByRole('dialog', { name: 'Меню' })
-            .getByRole('link', { name: 'Настройки', exact: true })
-            .click();
+          await page.locator('.phone-header').getByRole('link', { name: 'Твой профиль' }).click();
+          await page.getByRole('link', { name: 'Настройки приложения', exact: true }).click();
           await page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor();
           await checkGeometry('settings');
-          await page.evaluate(() => {
-            location.hash = '/catalog';
-          });
+          await navigation.getByRole('link', { name: 'Все аниме', exact: true }).click();
+          await activeTab('Все аниме').waitFor();
           await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
 
           const filters = page.getByRole('dialog');
@@ -510,6 +612,21 @@ for (const engine of [chromium, webkit]) {
 
             assert.ok(box && box.width >= 44 && box.height >= 44, 'Player touch target below 44px');
           }
+          const skip = page.getByRole('button', { name: 'Пропустить опенинг' });
+          const skipBox = await skip.boundingBox();
+          assert.ok(skipBox && skipBox.height >= 44 && skipBox.y + skipBox.height < toolbar.y);
+          await skip.click();
+          const countdown = page.getByRole('group', { name: 'Пропуск титров' });
+          await countdown.waitFor();
+          const countdownBox = await countdown.boundingBox();
+          assert.ok(
+            countdownBox &&
+              countdownBox.x >= 0 &&
+              countdownBox.y >= 0 &&
+              countdownBox.x + countdownBox.width <= viewport.width + 1 &&
+              countdownBox.y + countdownBox.height < toolbar.y
+          );
+          await countdown.getByRole('button', { name: 'Пропустить', exact: true }).click();
           await page.getByRole('button', { name: 'Настройки плеера' }).click();
 
           const settings = page.getByRole('dialog', { name: 'Настройки плеера' });

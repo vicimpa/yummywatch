@@ -75,12 +75,14 @@ function Harness({
   type = 'hls',
   pending,
   fallback = false,
+  active = true,
 }: {
   failure: (error: Error) => void;
   provider?: string;
   type?: 'hls' | 'mp4';
   pending?: (value: boolean) => void;
   fallback?: boolean;
+  active?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
 
@@ -94,7 +96,7 @@ function Harness({
         fallback: fallback ? { type: 'mp4', url: 'https://cdn.example/video.mp4' } : undefined,
       }}
       video={video}
-      active
+      active={active}
       title="Видео"
       poster=""
       start={() => 0}
@@ -122,30 +124,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('adaptive stream errors', () => {
-  it('bounds setup of a stream with an MP4 fallback and ignores its late setup rejection', async () => {
-    vi.useFakeTimers();
-    let reject!: (error: Error) => void;
-    engine.loaded.mockImplementationOnce(
-      () =>
-        new Promise<void>((_, fail) => {
-          reject = fail;
-        })
-    );
-    const failure = vi.fn();
-    render(<Harness provider="Kodik" failure={failure} fallback />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(typeof reject).toBe('function');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(STREAM_STARTUP_TIMEOUT_MS);
-    });
-    expect(failure).toHaveBeenCalledOnce();
-    await act(async () => {
-      reject(new Error('Late setup error'));
-    });
-    expect(failure).toHaveBeenCalledOnce();
-  });
+  it.each([true, false])(
+    'uses the shorter timeout for a live stream with an MP4 fallback: %s',
+    async active => {
+      vi.useFakeTimers();
+      let reject!: (error: Error) => void;
+      engine.loaded.mockImplementationOnce(
+        () =>
+          new Promise<void>((_, fail) => {
+            reject = fail;
+          })
+      );
+      const failure = vi.fn();
+      render(<Harness provider="Kodik" failure={failure} fallback active={active} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(typeof reject).toBe('function');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STREAM_STARTUP_TIMEOUT_MS);
+      });
+      if (!active) {
+        expect(failure).not.toHaveBeenCalled();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(STREAM_LOAD_TIMEOUT_MS - STREAM_STARTUP_TIMEOUT_MS);
+        });
+      }
+      expect(failure).toHaveBeenCalledOnce();
+      await act(async () => {
+        reject(new Error('Late setup error'));
+      });
+      expect(failure).toHaveBeenCalledOnce();
+    }
+  );
   it('sends user speed to the adaptive controller rather than fighting its buffering rate', async () => {
     const { container } = render(<Harness failure={() => {}} />);
 

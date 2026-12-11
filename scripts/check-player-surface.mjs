@@ -46,7 +46,8 @@ export async function checkPlayerSurface(page, init, label) {
     document.body.innerHTML = '<div id="app"></div>';
     window.surfaceInit = init;
     window.isTauri = true;
-    document.documentElement.dataset.desktop = 'macos';
+    // The browser probe uses real WebView media, with only the window IPC mocked.
+    document.documentElement.dataset.desktop = 'probe';
     document.documentElement.dataset.screen = 'watch';
     localStorage.setItem(
       'yumiwatch:interface-settings',
@@ -107,6 +108,7 @@ export async function checkPlayerSurface(page, init, label) {
     () =>
       window.surfaceProbe?.media()?.readyState >= 2 &&
       !document.querySelector('.playback-loader.is-error'),
+    undefined,
     { timeout: 35000 }
   );
   await page.evaluate(() => {

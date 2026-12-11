@@ -48,4 +48,5 @@ jobs:
     with:
       release: ${{ inputs.prepare_release || false }}
       mobile: ${{ !inputs.prepare_release }}
+      ios: ${{ !inputs.prepare_release }}
     secrets: inherit

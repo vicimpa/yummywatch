@@ -159,7 +159,7 @@
 }
 .activity-notice {
   position: fixed;
-  top: calc(22px + env(safe-area-inset-top, 0px));
+  top: calc(22px + var(--safe-area-top));
   right: 22px;
   z-index: 500;
   width: min(390px, calc(100vw - 32px));

@@ -2,6 +2,7 @@ import { desktopInvoke, hasAndroidMpv, isDesktop } from './desktop';
 import type { PlaybackClosePositions, PlaybackMedia } from './playback-media';
 import type { PlaybackSettings, UpscaleMode, UpscaleSharpness } from './playback-settings';
 import type { Stream, StreamCaption } from './streams';
+import { isTvMode } from './tv-mode';
 import { encodeWatchFrame } from './watch-frames';
 
 export const usesMacNativePlayback = () =>
@@ -11,6 +12,12 @@ export const usesDesktopNativeSurface = () =>
   isDesktop() && ['linux', 'windows'].includes(document.documentElement.dataset.desktop || '');
 
 export const usesAndroidNativePlayback = hasAndroidMpv;
+
+export const usesNativePlayback = () =>
+  import.meta.env.VITE_NATIVE_VIDEO_ONLY === 'true' ||
+  usesMacNativePlayback() ||
+  usesDesktopNativeSurface() ||
+  usesAndroidNativePlayback();
 
 export const RETURN_TO_PLAYER_EVENT = 'yumiwatch:return-to-player';
 
@@ -36,6 +43,7 @@ type Snapshot = {
   buffering: boolean;
   ended: boolean;
   failure: boolean;
+  transportFailure?: boolean;
   paused: boolean | null;
   position: number;
   duration: number;
@@ -123,11 +131,13 @@ export class NativePlayback extends EventTarget implements PlaybackMedia {
     this.dispatchEvent(new Event(type));
   }
 
-  private fail() {
+  private fail(transport = false) {
     if (this.disposed || this.error) return;
     this.error = {
-      code: 3,
-      message: 'Не удалось воспроизвести поток через libmpv.',
+      code: transport ? 2 : 3,
+      message: transport
+        ? 'Не удалось загрузить часть видеопотока.'
+        : 'Не удалось воспроизвести поток через libmpv.',
     } as MediaError;
     this.readyState = 0;
     this.emit('error');
@@ -218,6 +228,7 @@ export class NativePlayback extends EventTarget implements PlaybackMedia {
     upscale,
     upscaleSharpness,
   }: Pick<PlaybackSettings, 'upscale' | 'upscaleSharpness'>) {
+    if (isTvMode()) return;
     if (this.upscaleOptions.upscale !== upscale || this.upscaleOptions.sharpen !== upscaleSharpness)
       this.upscaleOptions = { upscale, sharpen: upscaleSharpness };
   }
@@ -245,7 +256,7 @@ export class NativePlayback extends EventTarget implements PlaybackMedia {
             ? { url: previewStream.url, kind: previewStream.type }
             : undefined,
         start,
-        ...upscale,
+        ...(isTvMode() ? {} : upscale),
       });
       this.appliedUpscale = upscale;
       this.opened = true;
@@ -290,7 +301,7 @@ export class NativePlayback extends EventTarget implements PlaybackMedia {
         action: 'poll',
         id: this.id,
         controls,
-        ...(this.appliedUpscale === upscale ? {} : upscale),
+        ...(isTvMode() || this.appliedUpscale === upscale ? {} : upscale),
         ...(this.lastActive === active ? {} : { active }),
         ...(moved ? { geometry } : {}),
         ...(this.lastVisible === visible ? {} : { visible }),
@@ -300,7 +311,7 @@ export class NativePlayback extends EventTarget implements PlaybackMedia {
       this.lastActive = active;
       if (this.disposed || this.closing) return;
       if (snapshot.failure) {
-        this.fail();
+        this.fail(snapshot.transportFailure);
         return;
       }
       const initial = snapshot.ready && this.readyState === 0;

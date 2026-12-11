@@ -4,8 +4,8 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      include_mobile:
-        description: Also build signed Android mobile and iOS packages
+      include_ios:
+        description: Also build a signed iOS package
         type: boolean
         default: false
 permissions:
@@ -37,7 +37,9 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       release: true
-      mobile: ${{ inputs.include_mobile || false }}
+      mobile: true
+      ios: true
+      ios_sign: ${{ inputs.include_ios || false }}
       android_tv: true
     secrets: inherit
   publish:

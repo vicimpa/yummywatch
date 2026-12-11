@@ -295,11 +295,17 @@ fn studio_name(value: &str) -> String {
 
 pub fn alloha_voice(value: &str) -> String {
     let stripped = Regex::new(r"\([^)]*\)").unwrap().replace_all(value, "");
-    voice_key(
+    let key = voice_key(
         &Regex::new(r"(?i)^\s*(?:dub|dvo|mvo|vo)\s*[-:]\s*")
             .unwrap()
             .replace(&stripped, ""),
-    )
+    );
+    match key.as_str() {
+        "дублированная" => "дублированный".into(),
+        "студийнаябанда" => "studioband".into(),
+        "любмногоголосый" => "любительскиймногоголосый".into(),
+        _ => key,
+    }
 }
 
 fn media_type(url: &str) -> &'static str {

@@ -1,6 +1,23 @@
 import { interfaceSettings } from './interface-settings';
 import { isTvMode } from './tv-mode';
 
+const textInputTypes = ['text', 'search', 'email', 'password', 'tel', 'url', 'number'];
+
+export function textEditor(target: EventTarget | null) {
+  if (target instanceof HTMLInputElement)
+    return textInputTypes.includes(target.type) ? target : null;
+  if (target instanceof HTMLTextAreaElement) return target;
+  if (!(target instanceof Element)) return null;
+
+  const editable = target.closest<HTMLElement>(
+    '[contenteditable=""],[contenteditable="true" i],[contenteditable="plaintext-only" i],[contenteditable="false" i]'
+  );
+  return (
+    target.closest<HTMLElement>('[role=textbox]') ||
+    (editable?.matches('[contenteditable="false" i]') ? null : editable)
+  );
+}
+
 export function keyboardTargets(scope: ParentNode): HTMLElement[] {
   return [
     ...scope.querySelectorAll<HTMLElement>(

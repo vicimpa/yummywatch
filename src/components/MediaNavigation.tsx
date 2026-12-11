@@ -1,27 +1,19 @@
 import { AppLink } from '~/ui/AppLink';
 import type { ComponentChildren, FunctionalComponent as FC } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 
 import { downloadsAvailable } from '~/lib/downloads';
 import { useMediaQuery, useSession } from '~/lib/hooks';
 import { focusTarget, keyboardTargets } from '~/lib/keyboard-navigation';
+import { PHONE_LAYOUT_QUERY, phoneTabIndex, phoneTabs } from '~/lib/phone-navigation';
 import { isTvMode } from '~/lib/tv-mode';
 import { social } from '~/lib/social';
 import { UnreadBadge } from './Social';
 
-import { Avatar, ButtonLink, Icon, Sidebar, type IconName } from '~/ui';
+import { Avatar, ButtonLink, Icon } from '~/ui';
 
-const sections: { href: string; icon: IconName; title: string }[] = [
-  { href: '/', icon: 'home', title: 'Каталог' },
-  { href: '/catalog', icon: 'grid', title: 'Все аниме' },
-  { href: '/search', icon: 'search', title: 'Поиск' },
-  { href: '/schedule', icon: 'calendar', title: 'Расписание' },
-];
+const sections = phoneTabs.filter(tab => tab.href !== '/settings');
 const downloadsSection = { href: '/downloads', icon: 'download' as const, title: 'Загрузки' };
-const phoneSections = [
-  ...sections.filter(section => section.href !== '/catalog'),
-  { href: '/profile', icon: 'user' as const, title: 'Профиль' },
-];
 
 export type TMediaNavigationProps = {
   path: string;
@@ -38,31 +30,27 @@ export const MediaNavigation: FC<TMediaNavigationProps> = ({
   history,
   updateNotice,
 }) => {
-  const narrow = useMediaQuery('(max-width: 760px), (max-width: 1000px) and (pointer: coarse)'),
+  const narrow = useMediaQuery(PHONE_LAYOUT_QUERY),
     mobile = narrow && !isTvMode(),
-    session = useSession(),
-    [open, setOpen] = useState(false);
+    session = useSession();
   const root = useRef<HTMLElement>(null);
   const showDownloads = downloadsAvailable();
   const downloadsSelected = selected === '/downloads' || selected.startsWith('/downloads/');
-
-  useEffect(() => setOpen(false), [path]);
+  const selectedTab = phoneTabIndex(selected.startsWith('/settings/') ? '/settings' : selected);
 
   useEffect(() => {
     const menu = () => {
-      if (mobile) setOpen(true);
-      else if (root.current) {
-        const targets = keyboardTargets(root.current),
-          target = targets.find(node => node.matches('[aria-current=page],.active')) || targets[0];
+      if (!root.current) return;
+      const targets = keyboardTargets(root.current),
+        target = targets.find(node => node.matches('[aria-current=page],.active')) || targets[0];
 
-        if (target) focusTarget(target);
-      }
+      if (target) focusTarget(target);
     };
 
     window.addEventListener('yumiwatch:menu', menu);
 
     return () => window.removeEventListener('yumiwatch:menu', menu);
-  }, [mobile]);
+  }, []);
 
   const content = (
     <>
@@ -148,10 +136,6 @@ export const MediaNavigation: FC<TMediaNavigationProps> = ({
     </>
   );
 
-  const openMenu = useCallback(() => setOpen(true), []);
-
-  const closeMenu = useCallback(() => setOpen(false), []);
-
   return mobile ? (
     <>
       <header class="phone-header" hidden={watching}>
@@ -185,9 +169,11 @@ export const MediaNavigation: FC<TMediaNavigationProps> = ({
             />
           </ButtonLink>
         )}
+        {updateNotice}
         <ButtonLink
           href="#/profile"
           aria-label={session ? `Аккаунт ${session.user.nickname}` : 'Твой профиль'}
+          aria-current={selected === '/profile' ? 'page' : undefined}
           variant="icon"
           class="phone-account"
         >
@@ -198,10 +184,9 @@ export const MediaNavigation: FC<TMediaNavigationProps> = ({
           )}
         </ButtonLink>
       </header>
-      <nav class="phone-nav" aria-label="Основные разделы" hidden={watching}>
-        {phoneSections.map(section => {
-          const active =
-            selected === section.href || (section.href === '/' && selected === '/catalog');
+      <nav ref={root} class="phone-nav" aria-label="Основные разделы" hidden={watching}>
+        {phoneTabs.map((section, index) => {
+          const active = index === selectedTab;
 
           return (
             <AppLink
@@ -215,25 +200,7 @@ export const MediaNavigation: FC<TMediaNavigationProps> = ({
             </AppLink>
           );
         })}
-        <button
-          class={`media-menu-trigger ${/^\/(settings|account|users|notifications|messages)(\/|\?|$)/.test(path) ? 'active' : ''}`}
-          aria-label={updateNotice ? 'Открыть меню · доступно обновление' : 'Открыть меню'}
-          data-update-available={updateNotice ? '' : undefined}
-          aria-expanded={open}
-          onClick={openMenu}
-        >
-          <Icon name="list" size={22} />
-          <span>Ещё</span>
-        </button>
       </nav>
-      <Sidebar
-        open={open && !watching}
-        title="Меню"
-        close={closeMenu}
-        className="navigation-sidebar"
-      >
-        {content}
-      </Sidebar>
     </>
   ) : (
     <aside

@@ -400,7 +400,7 @@
   border-radius: 0;
 }
 .comments-sidebar .discussion-compose-bar > a {
-  margin: 12px 16px max(12px, env(safe-area-inset-bottom));
+  margin: 12px 16px max(12px, var(--safe-area-bottom));
   width: calc(100% - 32px);
   min-height: 48px;
   padding: 10px;
@@ -522,7 +522,7 @@
   border-radius: 0;
 }
 .anime-room:fullscreen .video-bottom {
-  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  padding-bottom: max(14px, var(--safe-area-bottom));
 }
 .interface-settings .watch-toggle {
   margin-top: 22px;
@@ -565,6 +565,27 @@
   padding-top: 22px;
   margin-top: 25px;
   border-top: 1px solid var(--line);
+}
+.settings-page {
+  max-width: 900px;
+}
+.settings-page > section {
+  margin-bottom: 32px;
+}
+.settings-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.settings-page .settings-card {
+  margin: 0 0 12px;
+}
+.settings-page .settings-card p {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.settings-card .auto-skip-settings {
+  margin-top: 20px;
 }
 .settings-card .settings-choice {
   display: grid;
@@ -809,11 +830,11 @@ html[data-interface-style='contrast']:not([data-input-mode]) :focus-visible {
   }
   .sidebar-header {
     min-height: 76px;
-    padding-top: max(15px, env(safe-area-inset-top));
+    padding-top: max(15px, var(--safe-area-top));
   }
   .sidebar-scroll {
     padding: 16px;
-    padding-bottom: max(16px, env(safe-area-inset-bottom));
+    padding-bottom: max(16px, var(--safe-area-bottom));
   }
   .media-sidebar .comments-section {
     padding-bottom: 0;
@@ -988,49 +1009,6 @@ html[data-interface-style='contrast']:not([data-input-mode]) :focus-visible {
   padding: 32px 32px 40px;
   margin: 0 auto;
 }
-.media-menu-trigger {
-  position: fixed;
-  top: max(16px, env(safe-area-inset-top));
-  left: 16px;
-  z-index: 40;
-  width: 42px;
-  height: 42px;
-  background: #303136;
-  border-color: #4c4c54;
-  border-radius: 8px;
-}
-.navigation-sidebar .media-brand {
-  margin-top: 8px;
-  margin-bottom: 26px;
-}
-.navigation-sidebar .media-system-links {
-  margin-top: 24px;
-}
-.navigation-sidebar.is-overlay > .media-sidebar {
-  right: auto;
-  left: 0;
-  border-radius: 0 12px 12px 0;
-  width: min(300px, 88vw);
-}
-.navigation-sidebar.is-open > .media-sidebar {
-  animation: menu-enter 0.22s ease both;
-}
-.navigation-sidebar.is-closing > .media-sidebar {
-  animation: menu-exit 0.18s ease both;
-}
-@keyframes menu-enter {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes menu-exit {
-  to {
-    transform: translateX(-100%);
-  }
-}
 .episode-original-players summary {
   color: var(--muted);
   cursor: pointer;
@@ -1141,7 +1119,7 @@ html[data-interface-style='contrast']:not([data-input-mode]) :focus-visible {
   top: 77px;
 }
 .immersive-player .video-bottom {
-  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-bottom: max(16px, var(--safe-area-bottom));
 }
 .is-watching .player-skeleton {
   width: 100%;
@@ -1213,7 +1191,7 @@ html[data-interface-style='contrast']:not([data-input-mode]) :focus-visible {
     padding: 0;
   }
   .video-top-actions {
-    top: max(12px, env(safe-area-inset-top));
+    top: max(12px, var(--safe-area-top));
     left: 12px;
     right: 12px;
     gap: 12px;
@@ -1259,24 +1237,6 @@ html[data-interface-style='contrast']:not([data-input-mode]) :focus-visible {
   cursor: pointer;
 }
 
-/* Brief notices must not cover the title or the upper navigation buttons. */
-.universal-frame > .native-skip-notice {
-  top: auto;
-  bottom: 110px;
-  left: 20px;
-  right: 20px;
-  width: max-content;
-  max-width: calc(100% - 40px);
-}
-@media (max-width: 600px) {
-  .universal-frame > .native-skip-notice {
-    bottom: 96px;
-    left: 12px;
-    right: 12px;
-    max-width: calc(100% - 24px);
-  }
-}
-
 /* Keep the window tint live: a root snapshot flattens macOS transparency. */
 html {
   view-transition-name: none;
@@ -1307,8 +1267,7 @@ html[data-page-fallback='active'] {
 .media-workspace {
   view-transition-name: media-content;
 }
-.media-nav,
-.media-menu-trigger {
+.media-nav {
   view-transition-name: media-navigation;
 }
 ::view-transition-group(root),
@@ -1530,13 +1489,6 @@ body {
   transform: translateX(-100%);
   pointer-events: none;
 }
-.media-menu-trigger {
-  transition: transform 0.3s cubic-bezier(0.25, 0.85, 0.25, 1);
-}
-.media-menu-trigger.is-away {
-  transform: translateX(calc(-100% - 24px));
-  pointer-events: none;
-}
 @media (max-width: 1050px) and (min-width: 761px) {
   .media-workspace {
     left: 0;
@@ -1550,8 +1502,7 @@ body {
   }
 }
 
-html[data-page-transition='active'] .media-nav,
-html[data-page-transition='active'] .media-menu-trigger {
+html[data-page-transition='active'] .media-nav {
   transition: none;
 }
 

@@ -6,12 +6,15 @@ import { useHash } from '~/lib/hooks';
 import { InterfaceEffects } from '~/components/InterfaceEffects';
 import { MediaNavigation } from '~/components/MediaNavigation';
 import { GalleryShelf } from '~/components/GalleryShelf';
+import { NavigationHistory } from '~/components/NavigationHistory';
+import { useAppEnvironment } from '~/hooks/useAppEnvironment';
 import { Sidebar } from '~/ui';
 import { navigateGallery } from '~/lib/gallery-navigation';
 
 function Probe() {
   const path = useHash(),
     [open, setOpen] = useState(false);
+  useAppEnvironment(path);
 
   return (
     <div class="media-app">
@@ -22,6 +25,7 @@ function Probe() {
         }}
       />
       <MediaNavigation path={path} selected={path} />
+      <NavigationHistory path={path} hidden />
       <div class="workspace media-workspace">
         <main id="main" class="media-scroll" tabIndex={-1}>
           <div class="media-scroll-content">
@@ -37,6 +41,9 @@ function Probe() {
                   <button class="button secondary" onClick={() => setOpen(true)}>
                     Открыть серии
                   </button>
+                  {route === '/search' && (
+                    <input id="anime-search" type="search" aria-label="Поиск аниме" />
+                  )}
                 </header>
                 <div class="gallery-feature-copy">
                   <h2>Название информационного произведения</h2>

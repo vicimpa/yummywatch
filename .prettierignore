@@ -8,3 +8,4 @@ package-lock.json
 public/licenses/
 public/OFL.txt
 .env*
+.dsh-worktrees/

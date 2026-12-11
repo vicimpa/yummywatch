@@ -1,6 +1,6 @@
 [package]
 name = "yummywatch"
-version = "0.0.11"
+version = "0.0.12"
 description = "YummyWatch anime application"
 edition = "2021"
 rust-version = "1.90"
@@ -57,6 +57,7 @@ same-file = "1"
 windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIApplication", "UIResponder"] }
 

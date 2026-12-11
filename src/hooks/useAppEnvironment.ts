@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { focusTarget, textEditor } from '~/lib/keyboard-navigation';
 
 export function useOnline() {
   const [online, setOnline] = useState(navigator.onLine);
@@ -17,37 +18,53 @@ export function useOnline() {
   return online;
 }
 
-export function useAppEnvironment() {
+const searchRoute = (path: string) => path.split('?')[0] === '/search';
+const focusSearch = () => {
+  const field = document.getElementById('anime-search');
+  if (field && !field.closest('[hidden],[inert]')) focusTarget(field, true);
+};
+
+export function useAppEnvironment(path: string) {
   const online = useOnline();
+  const pendingSearchFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!pendingSearchFocus.current) return;
+    pendingSearchFocus.current = false;
+    if (searchRoute(path)) focusSearch();
+  }, [path]);
 
   useEffect(() => {
-    let focusTimer: ReturnType<typeof setTimeout>;
-
-    const focusSearch = () => document.getElementById('anime-search')?.focus();
-
     const keyboard = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key !== 'k') return;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        textEditor(event.target)
+      )
+        return;
+
+      const search =
+        event.ctrlKey || event.metaKey
+          ? event.key === 'k'
+          : (event.key === '/' || event.code === 'Slash') &&
+            !(event.target instanceof Element && event.target.closest('select'));
+      if (!search) return;
 
       event.preventDefault();
-
-      if (location.hash.startsWith('#/search')) {
-        focusSearch();
-
-        return;
+      document.documentElement.dataset.inputMode = 'keyboard';
+      if (searchRoute(path)) focusSearch();
+      else {
+        pendingSearchFocus.current = true;
+        location.hash = '/search';
       }
-
-      location.hash = '/search';
-      clearTimeout(focusTimer);
-      focusTimer = setTimeout(focusSearch, 100);
     };
 
     window.addEventListener('keydown', keyboard);
 
-    return () => {
-      clearTimeout(focusTimer);
-      window.removeEventListener('keydown', keyboard);
-    };
-  }, []);
+    return () => window.removeEventListener('keydown', keyboard);
+  }, [path]);
 
   return online;
 }

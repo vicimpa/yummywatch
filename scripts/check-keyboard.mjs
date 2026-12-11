@@ -462,6 +462,29 @@ for (const engine of [webkit, chromium]) {
     assert.deepEqual(errors, []);
     console.log(engine.name(), 'short menu, Tab, sidebar visibility and stationary root OK');
 
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-sidebar-open=true]'));
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.waitForFunction(
+      () =>
+        document.activeElement.id === 'anime-search' &&
+        !document.documentElement.dataset.pageTransition &&
+        !document.documentElement.dataset.pageFallback
+    );
+    const search = page.getByRole('searchbox', { name: 'Поиск аниме' });
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.type('fceijklm/ abc');
+    await page.keyboard.press('Alt+ArrowLeft');
+    assert.equal(await page.evaluate(() => location.hash), '#/search');
+    assert.ok(await search.evaluate(node => node === document.activeElement));
+    assert.equal(await search.inputValue(), 'fceijklm/ abc');
+    await page.keyboard.press('Escape');
+    assert.ok(await search.evaluate(node => node !== document.activeElement));
+    assert.equal(await search.inputValue(), 'fceijklm/ abc');
+    await page.keyboard.press('/');
+    assert.ok(await search.evaluate(node => node === document.activeElement));
+    console.log(engine.name(), 'keyboard search focus, editing and Escape OK');
+
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('https://keyboard.test/?tv=1#/');
     for (const content of styles) await page.addStyleTag({ content });

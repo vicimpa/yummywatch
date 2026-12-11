@@ -16,10 +16,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{hash_map::Entry, HashMap},
     ffi::CString,
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
 };
 use tauri::ipc::Response;
 use tauri::{async_runtime::spawn_blocking, Manager, WebviewWindow};
+
+use crate::upscale::{SharpenSetting, UpscaleMode};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
@@ -30,12 +33,17 @@ pub enum Request {
         kind: Kind,
         caption: Option<String>,
         start: f64,
+        #[serde(default)]
+        upscale: UpscaleMode,
+        sharpen: Option<SharpenSetting>,
     },
     Poll {
         id: u32,
         controls: Controls,
         visible: Option<bool>,
         geometry: Option<Geometry>,
+        upscale: Option<UpscaleMode>,
+        sharpen: Option<SharpenSetting>,
     },
     Close {
         id: u32,
@@ -115,6 +123,7 @@ struct Session {
     player: Arc<Mutex<Option<mpv::Player>>>,
     position: Mutex<Option<f64>>,
     layout: Mutex<(bool, Geometry)>,
+    upscale_directory: Option<PathBuf>,
 }
 
 #[cfg(desktop)]
@@ -203,6 +212,11 @@ pub fn available() -> bool {
 }
 
 #[cfg(target_os = "android")]
+pub async fn phone_insets(window: &WebviewWindow) -> Option<[i32; 4]> {
+    android::phone_insets(window).await
+}
+
+#[cfg(target_os = "android")]
 fn api(_: &WebviewWindow) -> Result<&'static mpv::Api, String> {
     mpv::android_api()
 }
@@ -238,6 +252,8 @@ pub async fn native_video(
             kind,
             caption,
             start,
+            upscale,
+            sharpen,
         } => {
             let generation = sessions().lock().unwrap().generation;
             let backend = window.state::<crate::backend::Backend>();
@@ -275,10 +291,18 @@ pub async fn native_video(
                     Entry::Occupied(_) => return Err("Видеопоток уже открыт.".into()),
                 }
             }
+            #[cfg(desktop)]
+            let upscale_directory = crate::upscale::resource_directory(&window);
+            #[cfg(target_os = "android")]
+            let upscale_directory = android::upscale_directory(&window).await;
+            let upscale = upscale_directory
+                .as_deref()
+                .map(|dir| upscale.options(Some(dir), sharpen));
             let session = Arc::new(Session {
                 player: Arc::new(Mutex::new(None)),
                 position: Mutex::new(None),
                 layout: Mutex::default(),
+                upscale_directory,
             });
             let relayed_hls = relayed && matches!(kind, Kind::Hls);
             let opened = async {
@@ -297,6 +321,7 @@ pub async fn native_video(
                                     relayed_hls,
                                     false,
                                     mpv::DesktopOutput::OpenGl(gl),
+                                    upscale.as_ref(),
                                 )
                             });
                             let _ = send.send(result);
@@ -325,6 +350,7 @@ pub async fn native_video(
                             relayed_hls,
                             false,
                             output,
+                            upscale.as_ref(),
                         )?;
                         *player.lock().unwrap() = Some(result);
                         Ok::<(), String>(())
@@ -364,6 +390,8 @@ pub async fn native_video(
             controls,
             visible,
             geometry,
+            upscale,
+            sharpen,
         } => {
             let session = session(id).ok_or("Видеопоток закрыт.")?;
             if cfg!(desktop) || visible.is_some() || geometry.is_some() {
@@ -384,7 +412,11 @@ pub async fn native_video(
             }
             spawn_blocking(move || {
                 let mut player = session.player.lock().unwrap();
-                let result = player.as_mut()?.poll(controls);
+                let player = player.as_mut()?;
+                if let Some((mode, directory)) = upscale.zip(session.upscale_directory.as_deref()) {
+                    player.set_upscale(&mode.options(Some(directory), sharpen));
+                }
+                let result = player.poll(controls);
                 if result.ready && !result.seeking && !result.failure {
                     *session.position.lock().unwrap() = Some(result.position);
                 }
@@ -487,6 +519,7 @@ mod tests {
             false,
             true,
             mpv::DesktopOutput::Software,
+            None,
         )
         .unwrap();
 

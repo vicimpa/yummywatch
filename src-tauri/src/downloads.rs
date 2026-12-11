@@ -142,6 +142,88 @@ struct Part {
     upstream: String,
     kind: Kind,
     range: Option<ByteRange>,
+    encrypted: bool,
+}
+
+#[derive(Default)]
+struct PartCopies {
+    work: PathBuf,
+    saved: Option<PathBuf>,
+    cached: Option<PathBuf>,
+    damaged: HashSet<PathBuf>,
+}
+
+impl PartCopies {
+    async fn restore(
+        &mut self,
+        asset: &Asset,
+        valid: impl Fn(&[u8]) -> bool,
+        saving: bool,
+        require_cache_checksum: bool,
+    ) -> Result<Option<Vec<u8>>> {
+        for path in std::iter::once(&self.work)
+            .chain(self.saved.iter())
+            .chain(&self.cached)
+        {
+            let shared = self.cached.as_ref() == Some(path);
+            let allow_legacy = path != &self.work && !(shared && require_cache_checksum);
+            let (bytes, checksum) = match read_checked(path, &valid, allow_legacy).await {
+                Ok(Some(entry)) => entry,
+                Ok(None) => continue,
+                Err(()) => {
+                    self.damaged.insert(path.clone());
+                    continue;
+                }
+            };
+            if shared {
+                touch_cache(path).await;
+            }
+            let restored = link_checked(
+                path,
+                &self.work,
+                &checksum,
+                self.damaged.contains(&self.work),
+            )
+            .await;
+            if saving {
+                restored?;
+            }
+            self.share(asset, path, &checksum, saving).await?;
+            return Ok(Some(bytes));
+        }
+        Ok(None)
+    }
+
+    async fn write(&self, asset: &Asset, bytes: &[u8], saving: bool) -> Result<()> {
+        let checksum = manifest_digest(bytes);
+        match write_checked(&self.work, bytes, &checksum).await {
+            Ok(()) => self.share(asset, &self.work, &checksum, saving).await,
+            Err(error) if saving => Err(error),
+            Err(_) => Ok(()),
+        }
+    }
+
+    async fn share(&self, asset: &Asset, path: &Path, checksum: &str, saving: bool) -> Result<()> {
+        if let Some(saved) = &self.saved {
+            link_checked(path, saved, checksum, self.damaged.contains(saved)).await?;
+        } else if let Some(cached) = self
+            .cached
+            .as_ref()
+            .filter(|cached| !saving && cached.as_path() != path)
+        {
+            if asset.cache_folder().as_deref() == cached.parent()
+                && (self.damaged.contains(cached)
+                    || fs::metadata(cached).await.is_ok()
+                    || free_disk(&asset.folder).is_none_or(|free| free > CACHE_FREE))
+                && link_checked(path, cached, checksum, self.damaged.contains(cached))
+                    .await
+                    .is_ok()
+            {
+                touch_cache(cached).await;
+            }
+        }
+        Ok(())
+    }
 }
 
 struct Resource {
@@ -273,11 +355,11 @@ impl Asset {
         self.cache.lock().unwrap().clone()
     }
 
-    async fn resource_key(&self, backend: &Backend, part: &Part) -> Option<String> {
+    fn resource_key(&self, part: &Part, source: Option<&str>) -> Option<String> {
         if part.kind.is_playlist() || part.kind == Kind::Dash {
             return None;
         }
-        let source = backend.download_resource_url(&part.upstream).await?;
+        let source = source?;
         let revision = self
             .versions
             .lock()
@@ -312,88 +394,79 @@ impl Asset {
             .ok_or("Файл серии недоступен.")?;
         let _interest = resource.watch();
         let guard = resource.lock.clone().lock_owned().await;
-        let file = self.folder.join(&resource.filename);
-        let key = self.resource_key(backend, &resource.part).await;
-        let saved = key
-            .as_ref()
-            .and_then(|key| checkpoint.map(|path| path.join(key)));
-        let cached = key
-            .as_ref()
-            .and_then(|key| self.cache_folder().map(|path| path.join(key)));
-        if let Ok(bytes) = fs::read(&file).await {
-            if let Some(saved) = &saved {
-                link_file(&file, saved).await?;
-            } else if let (None, Some(cached)) = (checkpoint, &cached) {
-                self.publish_cache(&file, cached).await;
-            }
+        let part = &resource.part;
+        let upstream = backend.download_resource_url(&part.upstream).await;
+        let key = self.resource_key(part, upstream.as_deref());
+        let mut files = PartCopies {
+            work: self.folder.join(&resource.filename),
+            saved: key
+                .as_ref()
+                .and_then(|key| checkpoint.map(|path| path.join(key))),
+            cached: key
+                .as_ref()
+                .and_then(|key| self.cache_folder().map(|path| path.join(key))),
+            ..PartCopies::default()
+        };
+        let kodik_segment = self.provider == "Kodik"
+            && matches!(
+                part.kind,
+                Kind::Segment | Kind::Fragment | Kind::Init | Kind::Key
+            );
+        let mpeg_ts = kodik_segment
+            && part.kind == Kind::Segment
+            && !part.encrypted
+            && upstream.as_deref().is_some_and(|url| {
+                url.split(['?', '#'])
+                    .next()
+                    .is_some_and(|path| path.to_ascii_lowercase().ends_with(".ts"))
+            });
+        let saving = checkpoint.is_some();
+        let valid = |bytes: &[u8]| valid_part(bytes, part.kind, part.range, mpeg_ts);
+        if let Some(bytes) = files.restore(self, valid, saving, kodik_segment).await? {
             return Ok(bytes);
         }
-        for existing in saved.iter().chain(&cached) {
-            if let Ok(bytes) = fs::read(existing).await {
-                if cached.as_ref() == Some(existing) {
-                    touch_cache(existing).await;
-                }
-                if let Err(reason) = link_file(existing, &file).await {
-                    if checkpoint.is_some() {
-                        return Err(reason);
-                    }
-                }
-                if let Some(saved) = &saved {
-                    link_file(existing, saved).await?;
-                }
-                return Ok(bytes);
-            }
-        }
-        let saving = checkpoint.is_some();
         let asset = self.clone();
         let backend = backend.clone();
         let transfer = resource.clone();
         // A seek can release the decoder's request. Keep the transfer alive so
         // an awaiting downloader or a new seek can use the same response.
-        let downloaded = file.clone();
-        let bytes = tokio::spawn(async move {
+        tokio::spawn(async move {
             let _guard = guard;
+            let fetch = async {
+                let part = &transfer.part;
+                let revalidate = !files.damaged.is_empty();
+                let result = asset.fetch_part(&backend, part, revalidate, mpeg_ts).await;
+                if result.is_err() && kodik_segment && !revalidate {
+                    asset.fetch_part(&backend, part, true, mpeg_ts).await
+                } else {
+                    result
+                }
+            };
             let bytes = tokio::select! {
-                response = asset.fetch_part(&backend, &transfer.part) => response?,
+                response = fetch => response?,
                 _ = transfer.abandoned() => return Err("Загрузка сегмента отменена.".into()),
             };
-            match write(&file, &bytes).await {
-                Ok(()) => {
-                    if let (false, Some(cached)) = (saving, cached) {
-                        asset.publish_cache(&file, &cached).await;
-                    }
-                }
-                Err(reason) if saving => return Err(reason),
-                Err(_) => {}
-            }
+            files.write(&asset, &bytes, saving).await?;
             Ok(bytes)
         })
         .await
-        .map_err(|_| "Загрузка сегмента прервалась.".to_string())??;
-        if let Some(saved) = saved {
-            link_file(&downloaded, &saved).await?;
-        }
-        Ok(bytes)
+        .map_err(|_| "Загрузка сегмента прервалась.".to_string())?
     }
 
-    async fn publish_cache(&self, source: &Path, cached: &Path) {
-        if self.cache_folder().as_deref() != cached.parent() {
-            return;
-        }
-        if fs::metadata(cached).await.is_ok() {
-            touch_cache(cached).await;
-        } else if free_disk(&self.folder).is_none_or(|free| free > CACHE_FREE)
-            && link_file(source, cached).await.is_ok()
-        {
-            touch_cache(cached).await;
-        }
-    }
-
-    async fn fetch_part(&self, backend: &Backend, part: &Part) -> Result<Vec<u8>> {
+    async fn fetch_part(
+        &self,
+        backend: &Backend,
+        part: &Part,
+        revalidate: bool,
+        mpeg_ts: bool,
+    ) -> Result<Vec<u8>> {
         let mut edition = None;
         let bytes = if part.kind.is_playlist() || part.kind == Kind::Dash {
             let response = backend
-                .download_upstream(&part.upstream, HeaderMap::new())
+                .download_upstream(
+                    &part.upstream,
+                    segment_headers(HeaderMap::new(), revalidate),
+                )
                 .await?;
             if !response.status().is_success() {
                 return Err(format!(
@@ -415,13 +488,17 @@ impl Asset {
             while (bytes.len() as u64) < range.size {
                 let start = range.start + bytes.len() as u64;
                 let end = (start + BLOCK - 1).min(range.start + range.size - 1);
-                let (chunk, _) = fetch_range(backend, &part.upstream, start, end).await?;
+                let (chunk, _) =
+                    fetch_range(backend, &part.upstream, start, end, revalidate).await?;
                 bytes.extend_from_slice(&chunk);
             }
             bytes
         } else {
-            fetch_whole(backend, &part.upstream).await?
+            fetch_whole(backend, &part.upstream, revalidate).await?
         };
+        if !valid_part(&bytes, part.kind, part.range, mpeg_ts) {
+            return Err("Источник вернул повреждённый или неполный сегмент серии.".into());
+        }
         if part.kind == Kind::Dash {
             let text = std::str::from_utf8(&bytes).map_err(|_| "Некорректный DASH.")?;
             let (text, parts) = backend
@@ -437,6 +514,7 @@ impl Asset {
                     upstream,
                     kind: Kind::Fragment,
                     range: None,
+                    encrypted: false,
                 };
                 self.versions
                     .lock()
@@ -455,36 +533,39 @@ impl Asset {
                 .lock()
                 .unwrap()
                 .insert(part.clone(), revision.clone());
-            download_hls::localize(text, self.quality, part.kind, |raw, kind, range| {
-                let target = base.join(raw).map_err(|_| "Некорректная ссылка HLS.")?;
-                let path = target.path();
-                if target.origin() != base.origin()
-                    || target.query().is_some()
-                    || target.fragment().is_some()
-                    || !relay_path(path)
-                    || path.rsplit_once('/').map(|(parent, _)| parent)
-                        != part.upstream.rsplit_once('/').map(|(parent, _)| parent)
-                {
-                    return Err("Сегмент HLS за пределами потока.".into());
-                }
-                let resource = Part {
-                    upstream: path.into(),
-                    kind,
-                    range,
-                };
-                if !kind.is_playlist() {
-                    self.versions
-                        .lock()
-                        .unwrap()
-                        .insert(resource.clone(), revision.clone());
-                }
-                self.add(None, resource)
-            })
+            download_hls::localize(
+                text,
+                self.quality,
+                part.kind,
+                |raw, kind, range, encrypted| {
+                    let target = base.join(raw).map_err(|_| "Некорректная ссылка HLS.")?;
+                    let path = target.path();
+                    if target.origin() != base.origin()
+                        || target.query().is_some()
+                        || target.fragment().is_some()
+                        || !relay_path(path)
+                        || path.rsplit_once('/').map(|(parent, _)| parent)
+                            != part.upstream.rsplit_once('/').map(|(parent, _)| parent)
+                    {
+                        return Err("Сегмент HLS за пределами потока.".into());
+                    }
+                    let resource = Part {
+                        upstream: path.into(),
+                        kind,
+                        range,
+                        encrypted,
+                    };
+                    if !kind.is_playlist() {
+                        self.versions
+                            .lock()
+                            .unwrap()
+                            .insert(resource.clone(), revision.clone());
+                    }
+                    self.add(None, resource)
+                },
+            )
             .map(String::into_bytes)
         } else {
-            if bytes.is_empty() || (part.kind == Kind::Key && bytes.len() != 16) {
-                return Err("Источник вернул неполный файл серии.".into());
-            }
             Ok(bytes)
         }
     }
@@ -519,10 +600,10 @@ impl Asset {
             let mut blocks = self.blocks.lock().unwrap();
             blocks.entry(offset).or_default().clone()
         };
-        let guard = lock.lock_owned().await;
+        let _guard = lock.lock_owned().await;
         let path = self.folder.join(format!("block-{offset}"));
         let known = self.mp4_version.lock().unwrap().clone();
-        let copy_paths = |version: &Mp4Version| {
+        let copies = |version: &Mp4Version| {
             let tag = version.tag.as_deref().unwrap_or(&self.id);
             let key = digest(&format!(
                 "{}:{}:{}:{}:{tag}:{offset}",
@@ -533,44 +614,39 @@ impl Asset {
                 .tag
                 .as_ref()
                 .and_then(|_| self.cache_folder().map(|folder| folder.join(&key)));
-            (saved, cached)
-        };
-        if let Some(version) = &known {
-            let (saved, cached) = copy_paths(version);
-            for existing in std::iter::once(&path).chain(saved.iter()).chain(&cached) {
-                if let Ok(bytes) = fs::read(existing).await {
-                    if checkpoint.is_some() {
-                        link_file(existing, &path).await?;
-                    }
-                    if let Some(saved) = &saved {
-                        link_file(existing, saved).await?;
-                    } else if let (None, Some(cached)) = (checkpoint, cached.as_ref()) {
-                        self.publish_cache(existing, cached).await;
-                    }
-                    return Ok((bytes, version.clone()));
-                }
+            PartCopies {
+                work: path.clone(),
+                saved,
+                cached,
+                ..PartCopies::default()
             }
+        };
+        let saving = checkpoint.is_some();
+        let mut files = known.as_ref().map(copies);
+        if let (Some(version), Some(files)) = (&known, &mut files) {
             if offset >= version.size {
                 return Err("Диапазон за пределами файла MP4.".into());
             }
-        }
-        let asset = self.clone();
-        let backend = backend.clone();
-        let _guard = guard;
-        let (bytes, version) = asset.fetch_mp4_block(&backend, offset, known).await?;
-        match write(&path, &bytes).await {
-            Ok(()) => {
-                let (saved, cached) = copy_paths(&version);
-                if let Some(saved) = saved {
-                    link_file(&path, &saved).await?;
-                }
-                if let (None, Some(cached)) = (checkpoint, cached) {
-                    self.publish_cache(&path, &cached).await;
-                }
+            let size = (version.size - offset).min(BLOCK);
+            let valid = |bytes: &[u8]| bytes.len() as u64 == size;
+            if let Some(bytes) = files
+                .restore(self, valid, saving, self.provider == "Kodik")
+                .await?
+            {
+                backend
+                    .download_resource_url(&self.part(VIDEO)?.upstream)
+                    .await;
+                return Ok((bytes, version.clone()));
             }
-            Err(reason) if checkpoint.is_some() => return Err(reason),
-            Err(_) => {}
         }
+        let revalidate = files
+            .as_ref()
+            .is_some_and(|files| !files.damaged.is_empty());
+        let (bytes, version) = self
+            .fetch_mp4_block(backend, offset, known, revalidate)
+            .await?;
+        let files = files.unwrap_or_else(|| copies(&version));
+        files.write(self, &bytes, saving).await?;
         Ok((bytes, version))
     }
 
@@ -617,16 +693,20 @@ impl Asset {
         backend: &Backend,
         offset: u64,
         known: Option<Mp4Version>,
+        revalidate: bool,
     ) -> Result<(Vec<u8>, Mp4Version)> {
         let end = offset.saturating_add(BLOCK - 1);
         let part = self.part(VIDEO)?;
         let response = backend
             .download_upstream(
                 &part.upstream,
-                range_headers(
-                    offset,
-                    end,
-                    known.as_ref().and_then(|version| version.tag.as_deref()),
+                segment_headers(
+                    range_headers(
+                        offset,
+                        end,
+                        known.as_ref().and_then(|version| version.tag.as_deref()),
+                    ),
+                    revalidate,
                 ),
             )
             .await?;
@@ -794,6 +874,80 @@ fn digest(value: &str) -> String {
     manifest_digest(value.as_bytes())
 }
 
+fn valid_part(bytes: &[u8], kind: Kind, range: Option<ByteRange>, mpeg_ts: bool) -> bool {
+    !bytes.is_empty()
+        && (kind != Kind::Key || bytes.len() == 16)
+        && range.is_none_or(|range| bytes.len() as u64 == range.size)
+        && (!mpeg_ts
+            || (bytes.len().is_multiple_of(188)
+                && bytes.chunks_exact(188).all(|packet| {
+                    packet[0] == 0x47 && packet[1] & 0x80 == 0 && packet[3] & 0x30 != 0
+                })))
+}
+
+fn checksum_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".sha256");
+    PathBuf::from(name)
+}
+
+// Bytes and checksums are each published atomically. An interrupted or
+// concurrent publication can cause a cache miss, but cannot validate bad bytes.
+async fn read_checked(
+    path: &Path,
+    valid: impl FnOnce(&[u8]) -> bool,
+    allow_legacy: bool,
+) -> std::result::Result<Option<(Vec<u8>, String)>, ()> {
+    let Ok(bytes) = fs::read(path).await else {
+        return Ok(None);
+    };
+    if !valid(&bytes) {
+        return Err(());
+    }
+    let checksum = manifest_digest(&bytes);
+    match fs::read_to_string(checksum_path(path)).await {
+        Ok(expected) if expected == checksum => Ok(Some((bytes, checksum))),
+        Err(error) if allow_legacy && error.kind() == ErrorKind::NotFound => {
+            Ok(Some((bytes, checksum)))
+        }
+        _ => Err(()),
+    }
+}
+
+async fn write_checked(path: &Path, bytes: &[u8], checksum: &str) -> Result<()> {
+    write(path, bytes).await?;
+    write(&checksum_path(path), checksum.as_bytes()).await
+}
+
+async fn link_checked(source: &Path, target: &Path, checksum: &str, repair: bool) -> Result<()> {
+    if source == target {
+        return Ok(());
+    }
+    let record = checksum_path(target);
+    if !repair
+        && fs::read_to_string(&record).await.as_deref().ok() == Some(checksum)
+        && fs::metadata(target).await.is_ok()
+    {
+        return Ok(());
+    }
+    fs::create_dir_all(target.parent().unwrap())
+        .await
+        .map_err(disk)?;
+    let temp = target.with_extension(format!("{}.tmp", token()));
+    let result = async {
+        if fs::hard_link(source, &temp).await.is_err() {
+            fs::copy(source, &temp).await?;
+        }
+        fs::rename(&temp, target).await
+    }
+    .await;
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp).await;
+        return Err(disk(error));
+    }
+    write(&record, checksum.as_bytes()).await
+}
+
 async fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())
         .await
@@ -806,34 +960,6 @@ async fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     .await;
     if result.is_err() {
         let _ = fs::remove_file(&tmp).await;
-    }
-    result.map_err(disk)
-}
-
-async fn link_file(source: &Path, target: &Path) -> Result<()> {
-    if fs::metadata(target).await.is_ok() {
-        return Ok(());
-    }
-    fs::create_dir_all(target.parent().unwrap())
-        .await
-        .map_err(disk)?;
-    if fs::hard_link(source, target).await.is_ok() {
-        return Ok(());
-    }
-    if fs::metadata(target).await.is_ok() {
-        return Ok(());
-    }
-    let temp = target.with_extension(format!("{}.tmp", token()));
-    let result = async {
-        fs::copy(source, &temp).await?;
-        fs::rename(&temp, target).await
-    }
-    .await;
-    if result.is_err() {
-        let _ = fs::remove_file(&temp).await;
-        if fs::metadata(target).await.is_ok() {
-            return Ok(());
-        }
     }
     result.map_err(disk)
 }
@@ -955,8 +1081,17 @@ fn parse_span(response: &Response<Vec<u8>>, start: u64, end: u64) -> Result<u64>
     Ok(total)
 }
 
-async fn fetch_whole(backend: &Backend, uri: &str) -> Result<Vec<u8>> {
-    let response = backend.download_upstream(uri, HeaderMap::new()).await?;
+fn segment_headers(mut headers: HeaderMap, revalidate: bool) -> HeaderMap {
+    if revalidate {
+        headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+    }
+    headers
+}
+
+async fn fetch_whole(backend: &Backend, uri: &str, revalidate: bool) -> Result<Vec<u8>> {
+    let response = backend
+        .download_upstream(uri, segment_headers(HeaderMap::new(), revalidate))
+        .await?;
     if response.status() == StatusCode::OK {
         return Ok(response.into_body());
     }
@@ -974,7 +1109,7 @@ async fn fetch_whole(backend: &Backend, uri: &str) -> Result<Vec<u8>> {
     while (data.len() as u64) < total {
         let offset = data.len() as u64;
         let end = (offset + BLOCK - 1).min(total - 1);
-        let (more, size) = fetch_range(backend, uri, offset, end).await?;
+        let (more, size) = fetch_range(backend, uri, offset, end, revalidate).await?;
         if size != total {
             return Err("Сегмент изменился во время загрузки.".into());
         }
@@ -983,9 +1118,18 @@ async fn fetch_whole(backend: &Backend, uri: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-async fn fetch_range(backend: &Backend, uri: &str, start: u64, end: u64) -> Result<(Vec<u8>, u64)> {
+async fn fetch_range(
+    backend: &Backend,
+    uri: &str,
+    start: u64,
+    end: u64,
+    revalidate: bool,
+) -> Result<(Vec<u8>, u64)> {
     let response = backend
-        .download_upstream(uri, range_headers(start, end, None))
+        .download_upstream(
+            uri,
+            segment_headers(range_headers(start, end, None), revalidate),
+        )
         .await?;
     let total = parse_span(&response, start, end)?;
     if start + response.body().len() as u64 <= end && start + response.body().len() as u64 == total
@@ -1580,6 +1724,7 @@ impl Store {
                 upstream,
                 kind,
                 range: None,
+                encrypted: false,
             },
         )?;
         if let Some(raw) = caption {
@@ -1589,6 +1734,7 @@ impl Store {
                     upstream: relay_url(raw)?.path().into(),
                     kind: Kind::Caption,
                     range: None,
+                    encrypted: false,
                 },
             )?;
         }
@@ -2871,6 +3017,8 @@ pub(crate) mod tests {
         responses: Arc<HashMap<String, Vec<u8>>>,
         counts: Arc<StdMutex<HashMap<String, usize>>>,
         failures: Arc<StdMutex<HashMap<String, usize>>>,
+        ts_segments: Arc<HashMap<String, Vec<u8>>>,
+        revalidations: Arc<StdMutex<HashMap<String, usize>>>,
     }
 
     impl Fixture {
@@ -2881,8 +3029,20 @@ pub(crate) mod tests {
                 .collect();
             Self {
                 responses: Arc::new(responses),
-                counts: Arc::default(),
-                failures: Arc::default(),
+                ..Self::default()
+            }
+        }
+
+        fn damaged_ts(&mut self, key: char, good: Vec<u8>, damaged: Vec<u8>) {
+            Arc::make_mut(&mut self.responses).insert(part(key), good);
+            Arc::make_mut(&mut self.ts_segments).insert(part(key), damaged);
+        }
+
+        pub fn resource_url(&self, path: &str) -> String {
+            if self.ts_segments.contains_key(path) {
+                format!("https://edge.solodcdn.com{path}.ts")
+            } else {
+                path.to_owned()
             }
         }
 
@@ -2913,7 +3073,24 @@ pub(crate) mod tests {
                     return Err("Источник прервал ответ.".into());
                 }
             }
-            let bytes = self.responses.get(path).ok_or("Неизвестная фикстура.")?;
+            let revalidate = headers
+                .get(header::CACHE_CONTROL)
+                .is_some_and(|value| value == "no-cache");
+            if revalidate {
+                *self
+                    .revalidations
+                    .lock()
+                    .unwrap()
+                    .entry(path.to_owned())
+                    .or_default() += 1;
+            }
+            let bytes = if revalidate {
+                None
+            } else {
+                self.ts_segments.get(path)
+            }
+            .or_else(|| self.responses.get(path))
+            .ok_or("Неизвестная фикстура.")?;
             if let Some(range) = headers
                 .get(header::RANGE)
                 .and_then(|value| value.to_str().ok())
@@ -2981,6 +3158,94 @@ pub(crate) mod tests {
             request = request.header(header::RANGE, range);
         }
         backend.media(request.body(Vec::new()).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn repairs_kodik_segments_before_serving_and_replaces_corrupt_cached_copies() {
+        let root = Folder::new();
+        let store = Store::new(root.0.clone());
+        let playlist = format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n{}\n#EXTINF:5,\n{}\n#EXT-X-ENDLIST\n",
+            resource('1'),
+            resource('2')
+        );
+        let mut fixture = Fixture::new(&[('0', &playlist)]);
+        let mut good = vec![0; 188 * 3];
+        for packet in good.chunks_exact_mut(188) {
+            packet[0] = 0x47;
+            packet[3] = 0x10;
+        }
+        let truncated = good[..good.len() - 1].to_vec();
+        fixture.damaged_ts('1', good.clone(), truncated.clone());
+        fixture.damaged_ts('2', truncated.clone(), truncated);
+
+        let mut backend = Backend::new().unwrap().with_downloads(store.clone());
+        backend.fixture = Some(fixture.clone());
+        let asset = store
+            .asset("Kodik", 123, 720, &part('0'), Kind::Playlist, None, None)
+            .await
+            .unwrap();
+        let cache = root.0.join("shared");
+        *asset.cache.lock().unwrap() = Some(cache.clone());
+        let (.., names) = store.hls_files(&backend, None, &asset).await.unwrap();
+        let valid = format!("/downloads/{}/{}", asset.id, names[0]);
+        let invalid = format!("/downloads/{}/{}", asset.id, names[1]);
+
+        let left = get(&backend, &valid, None).await;
+        assert_eq!(left.body(), &good);
+        assert_eq!(fixture.count('1'), 2);
+        assert_eq!(
+            get(&backend, &invalid, None).await.status(),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(fixture.count('2'), 2);
+        assert!(!asset.filename(&names[1]).unwrap().exists());
+
+        // Change just the payload so a size or TS framing check alone would miss it.
+        let work = asset.filename(&names[0]).unwrap();
+        let original = asset.part(&names[0]).unwrap();
+        let source = fixture.resource_url(&original.upstream);
+        let shared = cache.join(asset.resource_key(&original, Some(&source)).unwrap());
+        let mut damaged = good.clone();
+        damaged[20] = 1;
+        fs::write(&work, &damaged).await.unwrap();
+        fs::write(&shared, &damaged).await.unwrap();
+        let (left, right) = tokio::join!(get(&backend, &valid, None), get(&backend, &valid, None));
+        assert_eq!(left.body(), &good);
+        assert_eq!(right.body(), &good);
+        assert_eq!(fixture.count('1'), 3);
+        assert_eq!(fixture.revalidations.lock().unwrap()[&part('1')], 2);
+        assert_eq!(fs::read(&shared).await.unwrap(), good);
+        fs::remove_file(work).await.unwrap();
+        assert_eq!(get(&backend, &valid, None).await.body(), &good);
+        assert_eq!(fixture.count('1'), 3);
+    }
+
+    #[tokio::test]
+    async fn refetches_an_incomplete_mp4_block_before_serving_a_range() {
+        let root = Folder::new();
+        let store = Store::new(root.0.clone());
+        let fixture = Fixture::new(&[('0', "original MP4 bytes")]);
+        let mut backend = Backend::new().unwrap().with_downloads(store.clone());
+        backend.fixture = Some(fixture.clone());
+        let asset = store
+            .asset("Kodik", 123, 720, &part('0'), Kind::Mp4, None, None)
+            .await
+            .unwrap();
+        let path = format!("/downloads/{}/video.mp4", asset.id);
+        assert_eq!(
+            get(&backend, &path, Some("bytes=9-11")).await.body(),
+            b"MP4"
+        );
+        fs::write(asset.folder.join("block-0"), b"too short")
+            .await
+            .unwrap();
+        assert_eq!(
+            get(&backend, &path, Some("bytes=9-11")).await.body(),
+            b"MP4"
+        );
+        assert_eq!(fixture.count('0'), 2);
+        assert_eq!(fixture.revalidations.lock().unwrap()[&part('0')], 1);
     }
 
     #[tokio::test]
@@ -3397,7 +3662,7 @@ pub(crate) mod tests {
     fn rewrites_init_and_implicit_byte_ranges_and_preserves_timing_tags() {
         let source = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-MAP:URI=\"video\",BYTERANGE=\"8@2\"\n#EXTINF:3,\n#EXT-X-BYTERANGE:20@10\nvideo\n#EXT-X-DISCONTINUITY\n#EXTINF:4,\n#EXT-X-BYTERANGE:30\nvideo\n#EXT-X-ENDLIST\n";
         let mut ranges = Vec::new();
-        let result = download_hls::localize(source, 720, Kind::Playlist, |_, kind, range| {
+        let result = download_hls::localize(source, 720, Kind::Playlist, |_, kind, range, _| {
             ranges.push((kind, range));
             Ok(format!("{}.{}", ranges.len(), kind.extension()))
         })

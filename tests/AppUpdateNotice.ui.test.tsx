@@ -47,7 +47,7 @@ it('opens update details at the navigation indicator and dismisses them with Esc
   expect(dismiss).toHaveBeenCalledOnce();
 });
 
-it('keeps the install action reachable from the mobile menu', () => {
+it('keeps the install action reachable from the phone header', () => {
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
     addEventListener: vi.fn(),
@@ -58,17 +58,15 @@ it('keeps the install action reachable from the mobile menu', () => {
     <MediaNavigation path="/" selected="/" updateNotice={<AppUpdateNotice apply={apply} />} />
   );
 
-  const menu = screen.getByRole('button', { name: 'Открыть меню · доступно обновление' });
-  expect(menu.hasAttribute('data-update-available')).toBe(true);
-  fireEvent.click(menu);
-  const drawer = screen.getByRole('dialog', { name: 'Меню' });
-  const trigger = within(drawer).getByRole('button', { name: 'Доступно обновление YummyWatch' });
+  const header = within(screen.getByRole('banner'));
+  const trigger = header.getByRole('button', { name: 'Доступно обновление YummyWatch' });
   fireEvent.click(trigger);
-  const applyButton = within(drawer).getByRole('button', { name: 'Обновить' });
+  const applyButton = header.getByRole('button', { name: 'Обновить' });
   fireEvent.click(applyButton);
   expect(apply).toHaveBeenCalledOnce();
 
+  applyButton.focus();
   fireEvent.keyDown(applyButton, { key: 'Escape' });
-  expect(within(drawer).queryByRole('button', { name: 'Обновить' })).toBeNull();
-  expect(screen.getByRole('dialog', { name: 'Меню' })).toBe(drawer);
+  expect(header.queryByRole('button', { name: 'Обновить' })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });

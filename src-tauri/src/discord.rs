@@ -32,7 +32,8 @@ pub struct Activity {
     details: String,
     state: String,
     anime_url: Option<String>,
-    large_image: Option<String>,
+    #[serde(alias = "largeImage")]
+    poster: Option<String>,
     timestamps: Option<Timestamps>,
 }
 
@@ -44,20 +45,26 @@ impl Activity {
         }
         buttons.push(json!({"label": "Скачать YummyWatch", "url": DOWNLOAD_URL}));
 
+        let details = self.details.chars().take(128).collect::<String>();
+        let assets = if let Some(poster) = &self.poster {
+            json!({
+                "large_image": poster,
+                "large_text": details,
+                "small_image": APP_ICON,
+                "small_text": "YummyWatch"
+            })
+        } else {
+            json!({ "large_image": APP_ICON, "large_text": "YummyWatch" })
+        };
         let mut value = json!({
             "type": self.kind,
             "name": "YummyWatch",
             "status_display_type": 2,
-            "details": self.details.chars().take(128).collect::<String>(),
+            "details": details,
             "state": self.state.chars().take(128).collect::<String>(),
-            "assets": { "large_image": APP_ICON, "large_text": "YummyWatch", "small_image": APP_ICON, "small_text": "YummyWatch" },
+            "assets": assets,
             "buttons": buttons
         });
-        if let Some(image) = &self.large_image {
-            value["assets"]["large_image"] = json!(image);
-            value["assets"]["large_text"] =
-                json!(self.details.chars().take(128).collect::<String>());
-        }
         if let Some(timestamps) = &self.timestamps {
             value["timestamps"] = json!(timestamps);
         }
@@ -77,7 +84,7 @@ impl Activity {
                 return Err("Некорректное время Discord.".into());
             }
         }
-        for raw in self.anime_url.iter().chain(self.large_image.iter()) {
+        for raw in self.anime_url.iter().chain(self.poster.iter()) {
             let url = url::Url::parse(raw).map_err(|_| "Некорректная ссылка Discord.")?;
             if raw.len() > 2048
                 || url.scheme() != "https"

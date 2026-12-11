@@ -43,6 +43,8 @@ const slides: Record<PageDirection, string> = {
   down: 'translateY(18px)',
 };
 
-export function pageSlide(direction: PageDirection) {
+export function pageSlide(direction: PageDirection, compact = false) {
+  if (compact && direction === 'up') return 'translateY(-10px)';
+  if (compact && direction === 'down') return 'translateY(10px)';
   return slides[direction];
 }

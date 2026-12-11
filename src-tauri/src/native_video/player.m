@@ -666,36 +666,31 @@ void yw_video_picture_in_picture_card(bool visible) {
 }
 
 static void set_upscale(mpv_handle *player, const char *scale, const char *shader,
-                        const char *sharpen, bool strong, BOOL running) {
+                        const char *sharpen, BOOL running) {
     // The node array passes paths verbatim, including any list separators in the app's location.
     Node values[2];
     NodeList paths = { .values = values };
     if (shader) values[paths.count++] = (Node){ .data.string = shader, .format = FormatString };
     if (sharpen) values[paths.count++] = (Node){ .data.string = sharpen, .format = FormatString };
     Node shaders = { .data.list = &paths, .format = FormatArray };
-    const char *shaderOptions = strong ? "UpscaleSharpen/YW_SHARPEN_LEVEL=2" :
-        "UpscaleSharpen/YW_SHARPEN_LEVEL=1";
     if (running) {
         mpv.set_property_async(player, 0, "options/scale", FormatString, &scale);
-        mpv.set_property_async(player, 0, "options/glsl-shader-opts", FormatString, &shaderOptions);
         mpv.set_property_async(player, 0, "options/glsl-shaders", FormatNode, &shaders);
     } else {
         mpv.set_option_string(player, "scale", scale);
-        mpv.set_option_string(player, "glsl-shader-opts", shaderOptions);
         mpv.set_property(player, "glsl-shaders", FormatNode, &shaders);
     }
 }
 
 void yw_video_upscale(void *pointer, const char *scale, const char *shader,
-                      const char *sharpen, bool strong) {
+                      const char *sharpen) {
     YWVideo *session = (__bridge YWVideo *)pointer;
-    set_upscale(session->player, scale, shader, sharpen, strong, YES);
+    set_upscale(session->player, scale, shader, sharpen, YES);
 }
 
 static mpv_handle *create_player(const char *kind, BOOL internal_media, BOOL preview,
                                 const char *referrer,
-                                const char *scale, const char *shader, const char *sharpen,
-                                bool strong) {
+                                const char *scale, const char *shader, const char *sharpen) {
     mpv_handle *player = mpv.create();
     if (!player) return NULL;
     const char *options[][2] = {
@@ -732,7 +727,7 @@ static mpv_handle *create_player(const char *kind, BOOL internal_media, BOOL pre
         mpv.set_option_string(player, "hls-bitrate", "min") < 0 ||
         mpv.set_option_string(player, "demuxer-max-bytes", "8MiB") < 0 ||
         mpv.set_option_string(player, "demuxer-max-back-bytes", "2MiB") < 0)) goto failure;
-    if (!preview) set_upscale(player, scale, shader, sharpen, strong, NO);
+    if (!preview) set_upscale(player, scale, shader, sharpen, NO);
     if (mpv.initialize(player) >= 0) return player;
 failure:
     destroy_player(player);
@@ -753,11 +748,11 @@ static int seek_video(mpv_handle *player, double seconds) {
     return mpv.command_async(player, SeekReply, seek);
 }
 
-void *yw_video_open(void *webview, const char *library, const char *url,
+void *yw_video_open(void *webview, const char *library, const char *url, const char *thumbnail_url,
                     const char *caption_url, const char *kind, const char *referrer,
                     double start, const YWMediaIO *media_io,
                     const char *scale, const char *shader, const char *sharpen,
-                    bool strong, const char **error) {
+                    const char **error) {
     NSView *web = (__bridge NSView *)webview;
     if (!web.superview) {
         *error = "Видеоповерхность ещё не подключена к окну.";
@@ -774,7 +769,7 @@ void *yw_video_open(void *webview, const char *library, const char *url,
     }
     YWVideo *session = [YWVideo new];
     YWVideoLayer *layer = nil;
-    session->player = create_player(kind, internal_media, NO, referrer, scale, shader, sharpen, strong);
+    session->player = create_player(kind, internal_media, NO, referrer, scale, shader, sharpen);
     if (!session->player) goto failure;
 
     session->surface = [YWVideoLayer new];
@@ -812,7 +807,7 @@ void *yw_video_open(void *webview, const char *library, const char *url,
     mpv.render_context_set_update_callback(layer->renderer, update_render, (__bridge void *)layer);
 
     if (caption_url) session->caption = [NSString stringWithUTF8String:caption_url];
-    session->source = video_source(url, kind, referrer);
+    session->source = video_source(thumbnail_url, kind, referrer);
     if (load_video(session->player, url, start) < 0) goto failure;
     return (__bridge_retained void *)session;
 failure:
@@ -982,7 +977,7 @@ void yw_video_frame(void *pointer, void *context,
     BOOL opening = !player;
     if (opening) {
         player = create_player(source->kind.UTF8String, uses_media_io(source->url.UTF8String),
-                               YES, source->referrer.UTF8String, NULL, NULL, NULL, false);
+                               YES, source->referrer.UTF8String, NULL, NULL, NULL);
         if (!player || load_video(player, source->url.UTF8String, seconds) < 0) return nil;
     } else {
         while (mpv.wait_event(player, 0)->id) {}

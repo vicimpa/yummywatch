@@ -1,4 +1,5 @@
 {
+  "build": { "beforeBuildCommand": "npm run build:web" },
   "app": {
     "windows": [
       { "label": "main", "title": "YummyWatch", "backgroundColor": "#222222", "theme": "Dark" }

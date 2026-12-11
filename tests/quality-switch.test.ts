@@ -156,6 +156,22 @@ describe('preloaded quality handover', () => {
     vi.advanceTimersByTime(40);
     expect(commit).toHaveBeenCalledOnce();
   });
+  it('re-aligns a prepared replacement when a buffering live decoder stops advancing', () => {
+    const live = media(120),
+      next = media(119),
+      commit = vi.fn();
+    next.requestVideoFrameCallback = vi.fn(() => 1);
+    const cancel = warmQualitySwitch(live, next, commit, vi.fn());
+    next.currentTime = 120.5;
+    Object.defineProperty(live, 'readyState', { value: 2 });
+    vi.advanceTimersByTime(760);
+    expect(next.pause).toHaveBeenCalledOnce();
+    expect(next.currentTime).toBe(120);
+    expect(commit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40);
+    expect(commit).toHaveBeenCalledOnce();
+    cancel();
+  });
 });
 
 function fireSeek(media: HTMLVideoElement) {

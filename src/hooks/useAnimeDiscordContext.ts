@@ -21,7 +21,7 @@ export function useAnimeDiscordContext(
       details: anime.title,
       state: text ? `${state} · «${text}»` : state,
       animeUrl: `https://ru.yummyani.me/catalog/item/${encodeURIComponent(anime.anime_url)}`,
-      largeImage: imageUrl(anime.poster?.big || anime.poster?.medium) || undefined,
+      poster: imageUrl(anime.poster?.big || anime.poster?.medium) || undefined,
     };
   }, [anime, state, query]);
 

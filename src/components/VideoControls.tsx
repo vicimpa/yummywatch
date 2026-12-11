@@ -5,7 +5,7 @@ import type { PlaybackMedia } from '~/lib/playback-media';
 import { useFullscreen } from '~/hooks/useFullscreen';
 import { useMediaStatus } from '~/hooks/useMediaStatus';
 import { isDesktop, isDesktopWindow } from '~/lib/desktop';
-import { focusTarget, keyboardTargets } from '~/lib/keyboard-navigation';
+import { focusTarget, keyboardTargets, textEditor } from '~/lib/keyboard-navigation';
 import { saveInterfaceSettings } from '~/lib/interface-settings';
 import { mediaAtEnd } from '~/lib/media-state';
 import type { PictureInPictureControls } from '~/lib/native-playback';
@@ -36,7 +36,6 @@ const timelineControl = (root: HTMLElement | null) =>
 export const CONTROLS_IDLE_MS = 3000;
 
 export type TVideoControlsProps = {
-  native?: boolean;
   localMedia?: boolean;
   mediaVersion?: string;
   media: RefObject<PlaybackMedia>;
@@ -64,7 +63,6 @@ export type TVideoControlsProps = {
 };
 
 export const VideoControls: FC<TVideoControlsProps> = ({
-  native,
   localMedia = false,
   mediaVersion = '',
   media,
@@ -392,7 +390,9 @@ export const VideoControls: FC<TVideoControlsProps> = ({
       setMenu(false);
       wake();
       if (
-        !(target instanceof HTMLElement && target.closest('.native-auto-action')) &&
+        !(
+          target instanceof Element && target.closest('.native-auto-action, .native-skip-overlay')
+        ) &&
         (controls.current?.closest('.universal-frame') || frame.current)?.contains(target)
       ) {
         event.preventDefault();
@@ -449,6 +449,7 @@ export const VideoControls: FC<TVideoControlsProps> = ({
         failed ||
         event.defaultPrevented ||
         event.isComposing ||
+        event.keyCode === 229 ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey
@@ -470,9 +471,7 @@ export const VideoControls: FC<TVideoControlsProps> = ({
       }
       if (
         !target?.matches('[data-tv-timeline]') &&
-        target?.closest(
-          'input,select,textarea,[role=combobox],[contenteditable]:not([contenteditable=false]),[role=textbox]'
-        )
+        (textEditor(event.target) || target?.closest('input,select,[role=combobox]'))
       )
         return;
 
@@ -516,9 +515,11 @@ export const VideoControls: FC<TVideoControlsProps> = ({
     if (
       event.defaultPrevented ||
       event.isComposing ||
+      event.keyCode === 229 ||
       event.altKey ||
       event.ctrlKey ||
-      event.metaKey
+      event.metaKey ||
+      textEditor(event.target)
     )
       return;
     keyboard.current = true;
@@ -658,8 +659,15 @@ export const VideoControls: FC<TVideoControlsProps> = ({
         onDblClick={tv ? undefined : surfaceDoubleClick}
       />
       {manualSkip && (
-        <button ref={skipButton} class="button native-skip-overlay" onClick={manualSkip.run}>
-          {manualSkip.label}
+        <button
+          ref={skipButton}
+          type="button"
+          class="button native-skip-overlay"
+          data-controls-hover
+          onClick={manualSkip.run}
+        >
+          <Icon name="skipNext" size={17} />
+          <span>{manualSkip.label}</span>
         </button>
       )}
       {(onBack || onVoice) && (
@@ -745,7 +753,7 @@ export const VideoControls: FC<TVideoControlsProps> = ({
                 options={PLAYBACK_RATES.map(rate => ({ value: String(rate), label: `${rate}×` }))}
               />
             </label>
-            {native && <VideoUpscaleSetting />}
+            <VideoUpscaleSetting />
           </div>
           {settings}
           <p class="video-shortcuts">

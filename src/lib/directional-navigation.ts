@@ -7,7 +7,7 @@ import {
   exitDesktopFullscreen,
   isDesktop,
 } from './desktop';
-import { focusTarget, keyboardTargets } from './keyboard-navigation';
+import { focusTarget, keyboardTargets, textEditor } from './keyboard-navigation';
 import { navigation } from './navigation';
 import { notify } from './notifications';
 import { pageScrollKey } from './page-scroll';
@@ -19,8 +19,6 @@ const skipped = '[data-tv-skip],.overlay-scrollbar-thumb';
 const playerSelector = '[data-tv-player]';
 const tabsSelector = '[data-tv-tabs],.episode-voice-tabs';
 const unavailable = '[hidden],[inert],[aria-hidden=true]';
-const textEditor =
-  'textarea,[contenteditable]:not([contenteditable=false]),[role=textbox],input:not([type=range],[type=checkbox],[type=radio],[type=button],[type=submit])';
 const pointerBlur =
   'a[href],button,summary,input[type=range],input[type=checkbox],input[type=radio],[role=button]';
 const activation =
@@ -252,10 +250,8 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
       targets[0]
     );
   };
-  const imeOpen = () => {
-    const { tvIme, keyboard } = document.documentElement.dataset;
-    return tvIme === undefined ? keyboard === 'open' : tvIme === 'true';
-  };
+  const isEditing = (field: HTMLElement | null) =>
+    field && !field.matches('[data-tv-editor][readonly]');
   const endEdit = () => {
     if (editor) editor.readOnly = true;
     editor = null;
@@ -297,6 +293,12 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
     const active = document.activeElement as HTMLElement;
     const same = previousScope === root;
     const changed = !same || restorePage;
+    if (isEditing(textEditor(active)) && valid(root, active)) {
+      previousScope = root;
+      if (root === main()) restorePage = false;
+      rememberFocus(active);
+      return;
+    }
     if (!changed && valid(root, active)) return;
 
     const targets = targetsIn(root);
@@ -424,7 +426,8 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
       void exitFullscreen().catch(() => notify('Не удалось выйти из полного экрана.'));
       return;
     }
-    if (!tv || navigation.value.canBack || (location.hash && location.hash !== '#/')) goBack();
+    if ((!tv && !hardware) || navigation.value.canBack || (location.hash && location.hash !== '#/'))
+      goBack();
     else if (hardware && isDesktop()) void exit(0).catch(() => {});
   };
 
@@ -450,17 +453,28 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
     if (
       event.defaultPrevented ||
       event.isComposing ||
+      event.keyCode === 229 ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
     )
       return;
     const target = event.target instanceof HTMLElement ? event.target : null;
+    const field = textEditor(event.target);
+    if (event.key !== 'Escape' && isEditing(field)) {
+      // Holding OK can deliver another Enter without a repeat flag after editing starts.
+      if (event.key === 'Enter' && centerDown) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+
     const arrow = arrows.includes(event.key);
     const backKey =
       event.key === 'Escape' ||
       event.key === 'BrowserBack' ||
-      (event.key === 'Backspace' && !target?.closest(textEditor));
+      (event.key === 'Backspace' && !field);
     const wasKeyboard = usingKeyboard();
     if (
       arrow ||
@@ -468,8 +482,7 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
       ['Tab', 'Enter', ' ', 'Home', 'End', 'PageUp', 'PageDown', 'ContextMenu'].includes(
         event.key
       ) ||
-      (event.key.length === 1 && !target?.closest(textEditor)) ||
-      event.code === 'Slash'
+      (event.key.length === 1 && !field)
     )
       dataset.inputMode = 'keyboard';
     keyboardInteraction();
@@ -483,17 +496,21 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
         !dialog.querySelector('[data-tv-close]')
       )
         return;
-      if (
-        !tv &&
-        !dialog &&
-        target?.closest(textEditor) &&
-        !browserFullscreenElement() &&
-        !desktopFullscreen()
-      )
-        return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) back(false);
+      if (event.repeat) return;
+      if (!tv && !dialog && field && !browserFullscreenElement() && !desktopFullscreen()) {
+        const root = scope();
+        const next =
+          (root &&
+            entry(
+              root,
+              targetsIn(root).filter(node => !textEditor(node))
+            )) ||
+          railEntry();
+        if (next) focusTarget(next, true);
+        else field.blur();
+      } else back(false);
       return;
     }
     if (restorePage && (arrow || ['Tab', 'Enter', 'Home', 'End'].includes(event.key))) {
@@ -531,7 +548,6 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
     if (!arrow && event.key !== 'Enter') return;
     if (arrow) {
       cancelCard();
-      if (editor && !imeOpen()) endEdit();
       if (range) {
         if (range === document.activeElement && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
           event.preventDefault();
@@ -541,7 +557,7 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
       }
       return;
     }
-    if (!tv && target?.closest(`${textEditor},select`)) return;
+    if (!tv && target?.closest('select')) return;
     // WebView 91 can report a repeated Android center press with repeat=false.
     if (centerDown || event.repeat) {
       event.preventDefault();
@@ -580,7 +596,6 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
       (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
       active.hasAttribute('data-tv-editor')
     ) {
-      if (editor === active && imeOpen()) return;
       event.preventDefault();
       event.stopPropagation();
       startEdit(active);
@@ -603,40 +618,29 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
     if (event.key !== 'Enter') return;
     const target = centerCard;
     resetCenter();
-    if (!target) return;
+    if (!target?.isConnected || target !== document.activeElement) return;
     event.preventDefault();
     event.stopPropagation();
-    if (target.isConnected && target === document.activeElement) target.click();
+    target.click();
   };
 
   const move = (event: KeyboardEvent) => {
     if (
       event.defaultPrevented ||
       event.isComposing ||
+      event.keyCode === 229 ||
       event.altKey ||
       event.ctrlKey ||
-      event.metaKey
+      event.metaKey ||
+      isEditing(textEditor(event.target)) ||
+      !arrows.includes(event.key)
     )
       return;
 
     const target = event.target instanceof HTMLElement ? event.target : null;
-    if (event.key === '/' || event.code === 'Slash') {
-      if (target?.closest(`${textEditor},select`)) return;
-      event.preventDefault();
-      location.hash = '/search';
-      return;
-    }
-    if (!arrows.includes(event.key)) return;
-
     const active = document.activeElement as HTMLElement;
-    if (active === editor && imeOpen()) return;
     const vertical = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-    if (
-      !tv &&
-      (target?.closest('textarea,[contenteditable]:not([contenteditable=false]),[role=textbox]') ||
-        (!vertical && target?.closest(`${textEditor},select`)))
-    )
-      return;
+    if (!tv && !vertical && target?.closest('select')) return;
     const root = scope();
     if (!root) return;
     if (
@@ -688,7 +692,7 @@ export function installDirectionalNavigation(goBack: () => void, keyboardInterac
   document.addEventListener('click', clickControl, true);
   document.addEventListener('focusin', record);
   document.addEventListener('focusout', blurControl);
-  if (tv && isDesktop())
+  if (isDesktop() && (tv || document.documentElement.dataset.mobile === 'android'))
     void onBackButtonPress(() => back(true))
       .then(listener => {
         if (stopped) void listener.unregister().catch(() => {});

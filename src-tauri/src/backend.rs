@@ -565,8 +565,8 @@ impl Backend {
     #[cfg(desktop)]
     pub async fn download_resource_url(&self, path: &str) -> Option<String> {
         #[cfg(test)]
-        if self.fixture.is_some() {
-            return Some(path.to_owned());
+        if let Some(fixture) = &self.fixture {
+            return Some(fixture.resource_url(path));
         }
         let (provider, ids) = path.strip_prefix('/')?.split_once('/')?;
         let (session, resource) = ids.split_once('/')?;

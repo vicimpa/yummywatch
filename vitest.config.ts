@@ -3,5 +3,7 @@ import viteConfig from './vite.config';
 
 export default mergeConfig(
   viteConfig,
-  defineConfig({ test: { setupFiles: ['./tests/setup.js'] } })
+  defineConfig({
+    test: { include: ['tests/**/*.test.{js,mjs,ts,tsx}'], setupFiles: ['./tests/setup.js'] },
+  })
 );

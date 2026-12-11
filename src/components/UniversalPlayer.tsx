@@ -2,7 +2,7 @@ import type { FunctionalComponent as FC, JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { PlaybackClosePositions, PlaybackMedia } from '~/lib/playback-media';
-import { setPictureInPictureUnavailable } from '~/lib/native-playback';
+import { NativePlayback, setPictureInPictureUnavailable } from '~/lib/native-playback';
 import { mergeSkips } from '../../shared/skips.mjs';
 import { useDiscordPresence } from '~/hooks/useDiscordPresence';
 import { useAnimeDiscordContext } from '~/hooks/useAnimeDiscordContext';
@@ -795,7 +795,12 @@ export const UniversalPlayer: FC<TPlayerProps> = ({
   const streamFailed = useCallback(
     (playing: boolean) => {
       if (localPlayback) return false;
-      if (selected?.legacyUrl && navigator.onLine !== false) {
+      const readFailure =
+        result?.provider === 'Kodik' &&
+        selected?.type === 'hls' &&
+        media.current instanceof NativePlayback &&
+        media.current.error?.code === 2;
+      if (!readFailure && selected?.legacyUrl && navigator.onLine !== false) {
         prepareRecovery(playing);
         setLegacyStream(selected.url);
         return true;

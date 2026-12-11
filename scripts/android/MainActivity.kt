@@ -70,7 +70,31 @@ class MainActivity : TauriActivity() {
         ViewCompat.onApplyWindowInsets(view, insets)
       }
       webView.post { webView.requestFocus() }
+    } else {
+      ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+        val safe = phoneInsets(insets).joinToString(",")
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('yumiwatch:android-insets', { detail: [$safe] }));",
+          null
+        )
+        ViewCompat.onApplyWindowInsets(view, insets)
+      }
+      ViewCompat.requestApplyInsets(webView)
     }
+  }
+
+  private fun phoneInsets(insets: WindowInsetsCompat): IntArray {
+    val safe = insets.getInsets(
+      WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+    )
+    return intArrayOf(safe.top, safe.right, safe.bottom, safe.left)
+  }
+
+  @Keep
+  fun phoneInsets(): IntArray? {
+    if (television) return null
+    val browser = appWebView ?: return null
+    return ViewCompat.getRootWindowInsets(browser)?.let { phoneInsets(it) }
   }
 
   @Keep
@@ -103,6 +127,24 @@ class MainActivity : TauriActivity() {
       check(staged.renameTo(bundle)) { "Could not prepare libmpv TLS certificates" }
     }
     return bundle.absolutePath
+  }
+
+  @Keep
+  fun mpvUpscaleDirectory(): String? {
+    if (television) return null
+    val files = assets.list("upscaling").orEmpty()
+    if (files.isEmpty()) return null
+    val updated = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+    val directory = File(cacheDir, "upscaling-$updated")
+    if (!directory.exists()) directory.mkdirs()
+    for (name in files.filter { it.endsWith(".glsl") }) {
+      val shader = File(directory, name)
+      if (shader.exists()) continue
+      val staged = File(directory, "$name.tmp")
+      assets.open("upscaling/$name").use { input -> staged.outputStream().use { input.copyTo(it) } }
+      check(staged.renameTo(shader)) { "Could not prepare libmpv shader $name" }
+    }
+    return directory.absolutePath
   }
 
   @Keep

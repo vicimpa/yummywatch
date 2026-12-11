@@ -20,7 +20,7 @@ const run = args => {
   if (result.status !== 0) process.exit(result.status ?? 1);
 };
 
-run(['scripts/prepare-mobile.mjs', 'android']);
+run(['scripts/prepare-mobile.mjs', 'android', '--tv']);
 run(['scripts/prepare-android-libmpv.mjs', ...abis]);
 run([
   'node_modules/@tauri-apps/cli/tauri.js',

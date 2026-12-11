@@ -1,6 +1,6 @@
-use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JIntArray, JObject, JString, JValue};
 use jni::JNIEnv;
-use std::{ffi::c_void, sync::OnceLock, time::Duration};
+use std::{ffi::c_void, path::PathBuf, sync::OnceLock, time::Duration};
 use tauri::WebviewWindow;
 
 async fn on_activity<T: Send + 'static>(
@@ -23,6 +23,46 @@ async fn on_activity<T: Send + 'static>(
         .await
         .map_err(|_| "Не удалось подключиться к видеоповерхности Android.".to_string())?
         .map_err(|error| error.to_string())?
+}
+
+pub(super) async fn upscale_directory(window: &WebviewWindow) -> Option<PathBuf> {
+    on_activity(window, |env, activity| {
+        let directory = env
+            .call_method(activity, "mpvUpscaleDirectory", "()Ljava/lang/String;", &[])
+            .and_then(|value| value.l())
+            .map(JString::from)
+            .map_err(|error| error.to_string())?;
+        if directory.is_null() {
+            return Ok(None);
+        }
+        let path: String = env
+            .get_string(&directory)
+            .map_err(|error| error.to_string())?
+            .into();
+        Ok(Some(PathBuf::from(path)))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub(super) async fn phone_insets(window: &WebviewWindow) -> Option<[i32; 4]> {
+    on_activity(window, |env, activity| {
+        let value = env
+            .call_method(activity, "phoneInsets", "()[I", &[])
+            .and_then(|value| value.l())
+            .map_err(|error| error.to_string())?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let mut safe = [0; 4];
+        env.get_int_array_region(JIntArray::from(value), 0, &mut safe)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(safe))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn initialize_ffmpeg(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> Result<(), String> {

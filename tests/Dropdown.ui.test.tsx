@@ -11,14 +11,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.desktop;
+  delete document.documentElement.dataset.tv;
 });
 
-it('offers and persists all upscaling modes on the native macOS player', () => {
+it.each(['macos', 'windows', 'linux'])('persists all upscaling modes on %s', platform => {
   const web = render(<PlaybackSettingsCard />);
   expect(screen.queryByRole('combobox', { name: 'Апскейл видео' })).toBeNull();
   web.unmount();
   vi.stubGlobal('isTauri', true);
-  document.documentElement.dataset.desktop = 'macos';
+  document.documentElement.dataset.desktop = platform;
   render(<PlaybackSettingsCard />);
   const trigger = screen.getByRole('combobox', { name: 'Апскейл видео' });
   expect(trigger.textContent).toContain('Стандартный');
@@ -33,6 +34,16 @@ it('offers and persists all upscaling modes on the native macOS player', () => {
   fireEvent.click(screen.getByRole('option', { name: 'Anime4K CNN x2 S' }));
   expect(playbackSettings().upscale).toBe('anime4k');
   expect(trigger.textContent).toContain('Anime4K CNN x2 S');
+});
+
+it('keeps scaling and sharpening out of the TV settings', () => {
+  vi.stubGlobal('isTauri', true);
+  document.documentElement.dataset.desktop = 'linux';
+  document.documentElement.dataset.tv = 'true';
+  render(<PlaybackSettingsCard />);
+  expect(screen.queryByRole('combobox', { name: 'Апскейл видео' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Резкость контуров' })).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'Предпочитаемое качество' })).toBeTruthy();
 });
 
 it('selects and persists quality using an app menu instead of a native select', () => {

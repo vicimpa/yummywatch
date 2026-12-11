@@ -98,7 +98,7 @@ pub fn localize(
     text: &str,
     quality: u32,
     kind: Kind,
-    mut register: impl FnMut(&str, Kind, Option<ByteRange>) -> Result<String>,
+    mut register: impl FnMut(&str, Kind, Option<ByteRange>, bool) -> Result<String>,
 ) -> Result<String> {
     let text = text.trim_start_matches('\u{feff}');
     if !text.starts_with("#EXTM3U") || text.len() > 512_000 {
@@ -166,7 +166,7 @@ pub fn localize(
                     } else {
                         Kind::Playlist
                     };
-                    rewrite_attrs(track, &register(raw, kind, None)?, false)?
+                    rewrite_attrs(track, &register(raw, kind, None, false)?, false)?
                 } else {
                     track.to_owned()
                 };
@@ -186,7 +186,7 @@ pub fn localize(
         }
         output.push_str(variant);
         output.push('\n');
-        output.push_str(&register(uri, Kind::Playlist, None)?);
+        output.push_str(&register(uri, Kind::Playlist, None, false)?);
         output.push('\n');
         return Ok(output);
     }
@@ -195,6 +195,7 @@ pub fn localize(
     let mut previous = None;
     let mut init_end = HashMap::new();
     let mut segments = 0;
+    let mut encrypted = false;
     let mut segment_kind = if kind == Kind::SubtitlePlaylist {
         Kind::Caption
     } else {
@@ -215,8 +216,9 @@ pub fn localize(
             if kind != Kind::SubtitlePlaylist {
                 segment_kind = Kind::Fragment;
             }
-            rewrite_attrs(line, &register(uri, Kind::Init, bytes)?, true)?
+            rewrite_attrs(line, &register(uri, Kind::Init, bytes, encrypted)?, true)?
         } else if line.starts_with("#EXT-X-KEY:") {
+            encrypted = attr(line, "METHOD") == Some("AES-128");
             local_key(line, &mut register)?
         } else if line.starts_with("#EXT-X-PART:")
             || line.starts_with("#EXT-X-PRELOAD-HINT:")
@@ -240,7 +242,7 @@ pub fn localize(
                 .transpose()?;
             previous = bytes.map(|value| (line, value.start + value.size));
             segments += 1;
-            register(line, segment_kind, bytes)?
+            register(line, segment_kind, bytes, encrypted)?
         };
         output.push_str(&local);
         output.push('\n');
@@ -260,13 +262,13 @@ pub fn localize(
 
 fn local_key(
     line: &str,
-    register: &mut impl FnMut(&str, Kind, Option<ByteRange>) -> Result<String>,
+    register: &mut impl FnMut(&str, Kind, Option<ByteRange>, bool) -> Result<String>,
 ) -> Result<String> {
     match (attr(line, "METHOD"), attr(line, "KEYFORMAT")) {
         (Some("NONE"), _) => Ok(line.into()),
         (Some("AES-128"), None | Some("identity")) => {
             let uri = attr(line, "URI").ok_or("В плейлисте HLS отсутствует ключ.")?;
-            rewrite_attrs(line, &register(uri, Kind::Key, None)?, false)
+            rewrite_attrs(line, &register(uri, Kind::Key, None, false)?, false)
         }
         _ => Err("Этот формат защищённого HLS нельзя сохранить.".into()),
     }

@@ -10,6 +10,7 @@ import {
   syncDesktopFullscreen,
   toggleDesktopFullscreen,
 } from '~/lib/desktop';
+import { textEditor } from '~/lib/keyboard-navigation';
 import { notify } from '~/lib/notifications';
 import type { PlaybackClosePositions } from '~/lib/playback-media';
 import { PLAYER_CHROME_EVENT, playerChromeVisible } from '~/lib/player-chrome';
@@ -100,6 +101,7 @@ export const WindowChrome: FC<{ watching?: boolean }> = ({ watching = false }) =
       if (
         event.defaultPrevented ||
         event.isComposing ||
+        event.keyCode === 229 ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey
@@ -107,10 +109,8 @@ export const WindowChrome: FC<{ watching?: boolean }> = ({ watching = false }) =
         return;
       if (event.code !== 'KeyF' && event.key.toLowerCase() !== 'f') return;
       if (
-        event.target instanceof Element &&
-        event.target.closest(
-          'input,select,textarea,[contenteditable]:not([contenteditable=false]),[role=textbox]'
-        )
+        textEditor(event.target) ||
+        (event.target instanceof Element && event.target.closest('input,select'))
       )
         return;
       event.preventDefault();

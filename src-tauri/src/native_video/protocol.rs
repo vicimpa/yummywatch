@@ -1,8 +1,12 @@
 use crate::backend::Backend;
 use std::{
+    collections::HashMap,
     ffi::{c_char, c_int, c_void, CStr, CString},
     ptr, slice,
-    sync::{mpsc, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, LazyLock, Mutex, OnceLock, Weak,
+    },
     time::Duration,
 };
 use tauri::http::{header, Request, Response, StatusCode};
@@ -11,6 +15,45 @@ use url::Url;
 const MEDIA_ROOT: &str = "yumiwatch://media";
 const CHUNK_SIZE: i64 = 8 * 1024 * 1024;
 static BACKEND: OnceLock<Backend> = OnceLock::new();
+static PLAYBACK: LazyLock<Mutex<HashMap<String, Weak<ReadState>>>> = LazyLock::new(Mutex::default);
+
+struct ReadState {
+    root: String,
+    failed: AtomicBool,
+}
+
+pub(super) struct PlaybackTransport {
+    key: String,
+    state: Arc<ReadState>,
+}
+
+impl PlaybackTransport {
+    pub(super) fn track(url: &CStr) -> Option<(CString, Self)> {
+        let path = url.to_str().ok()?.strip_prefix(MEDIA_ROOT)?;
+        let (root, _) = path.rsplit_once('/')?;
+        let key = crate::alloha::token();
+        let scoped = CString::new(format!("{MEDIA_ROOT}.{key}{path}")).ok()?;
+        let state = Arc::new(ReadState {
+            root: root.into(),
+            failed: AtomicBool::new(false),
+        });
+        PLAYBACK
+            .lock()
+            .unwrap()
+            .insert(key.clone(), Arc::downgrade(&state));
+        Some((scoped, Self { key, state }))
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.state.failed.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for PlaybackTransport {
+    fn drop(&mut self) {
+        PLAYBACK.lock().unwrap().remove(&self.key);
+    }
+}
 
 pub(super) fn init(backend: &Backend) {
     BACKEND.get_or_init(|| backend.clone());
@@ -68,7 +111,7 @@ impl Chunk {
         let (parts, data) = response.into_parts();
         let size = i64::try_from(data.len()).ok()?;
         let (start, length) = match parts.status {
-            StatusCode::OK => (0, size),
+            StatusCode::OK if size > position => (0, size),
             StatusCode::PARTIAL_CONTENT => {
                 let (range, length) = parts
                     .headers
@@ -110,6 +153,7 @@ struct Stream {
     manifest: bool,
     position: i64,
     chunk: Option<Chunk>,
+    transport: Option<Arc<ReadState>>,
 }
 
 type InterruptFn = Option<unsafe extern "C" fn(*mut c_void) -> c_int>;
@@ -131,12 +175,24 @@ impl Interrupt {
 impl Stream {
     fn from_url(raw: &str) -> Option<Self> {
         let path = raw.strip_prefix(MEDIA_ROOT)?;
+        let (path, transport) = if let Some(scoped) = path.strip_prefix('.') {
+            let (key, _) = scoped.split_once('/')?;
+            let path = &scoped[key.len()..];
+            let state = PLAYBACK.lock().unwrap().get(key)?.upgrade()?;
+            if path.rsplit_once('/')?.0 != state.root {
+                return None;
+            }
+            (path, Some(state))
+        } else {
+            (path, None)
+        };
         if let Some((_, name)) = crate::downloads::route(path) {
             return Some(Self {
                 path: path.into(),
                 manifest: name.ends_with(".m3u8") || name.ends_with(".mpd"),
                 position: 0,
                 chunk: None,
+                transport,
             });
         }
         let (path, extension) = match path.split_once('.') {
@@ -149,17 +205,34 @@ impl Stream {
             manifest: matches!(extension, "m3u8" | "mpd"),
             position: 0,
             chunk: None,
+            transport,
         })
     }
 
-    fn fetch(&mut self, position: i64, interrupt: Interrupt) -> Option<()> {
-        if interrupt.cancelled() {
+    fn stopped(&self, interrupt: Interrupt) -> bool {
+        interrupt.cancelled()
+            || self
+                .transport
+                .as_ref()
+                .is_some_and(|state| state.failed.load(Ordering::Acquire))
+    }
+
+    fn fetch_request(
+        &self,
+        position: i64,
+        interrupt: Interrupt,
+        revalidate: bool,
+    ) -> Option<Chunk> {
+        if self.stopped(interrupt) {
             return None;
         }
         let mut request = Request::get(self.path.as_str());
         if !self.manifest {
             let end = position.saturating_add(CHUNK_SIZE - 1);
             request = request.header(header::RANGE, format!("bytes={position}-{end}"));
+        }
+        if revalidate {
+            request = request.header(header::CACHE_CONTROL, "no-cache");
         }
         let request = request.body(Vec::new()).ok()?;
         let backend = BACKEND.get()?;
@@ -171,26 +244,61 @@ impl Stream {
         let response = loop {
             match receiver.recv_timeout(Duration::from_millis(50)) {
                 Ok(response) => break response,
-                Err(mpsc::RecvTimeoutError::Timeout) if !interrupt.cancelled() => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) if !self.stopped(interrupt) => continue,
                 Err(_) => {
                     transfer.abort();
                     return None;
                 }
             }
         };
-        let chunk = Chunk::from_response(position, response)?;
-        if self
-            .chunk
-            .as_ref()
-            .is_some_and(|prev| prev.length != chunk.length)
-        {
+        Chunk::from_response(position, response)
+    }
+
+    fn recover_chunk(
+        &self,
+        interrupt: Interrupt,
+        mut request: impl FnMut(bool) -> Option<Chunk>,
+    ) -> Option<Chunk> {
+        let valid = |chunk: &Chunk| {
+            self.chunk
+                .as_ref()
+                .is_none_or(|prev| prev.length == chunk.length)
+        };
+        if self.stopped(interrupt) {
             return None;
         }
-        self.chunk = Some(chunk);
+        let initial = request(false).filter(valid);
+        if self.stopped(interrupt) {
+            return None;
+        }
+        if initial.is_some() {
+            return initial;
+        }
+        let state = self.transport.as_ref()?;
+        // FFmpeg advances to the next HLS segment when a read returns an error.
+        // Retry here before any bytes or errors from this request reach the demuxer.
+        let retry = request(true).filter(valid);
+        if retry.is_none() && !interrupt.cancelled() {
+            state.failed.store(true, Ordering::Release);
+        }
+        if self.stopped(interrupt) {
+            None
+        } else {
+            retry
+        }
+    }
+
+    fn fetch(&mut self, position: i64, interrupt: Interrupt) -> Option<()> {
+        self.chunk = Some(self.recover_chunk(interrupt, |revalidate| {
+            self.fetch_request(position, interrupt, revalidate)
+        })?);
         Some(())
     }
 
     fn read(&mut self, buffer: &mut [u8], interrupt: Interrupt) -> Option<c_int> {
+        if self.stopped(interrupt) {
+            return None;
+        }
         if self.chunk.as_ref().is_none_or(|chunk| {
             self.position < chunk.length && chunk.remaining(self.position).is_none()
         }) {
@@ -208,6 +316,9 @@ impl Stream {
     }
 
     fn seek(&mut self, offset: i64, whence: c_int, interrupt: Interrupt) -> Option<i64> {
+        if self.stopped(interrupt) {
+            return None;
+        }
         const AVSEEK_SIZE: c_int = 0x10000;
         let base = match whence {
             0 => 0,             // SEEK_SET
@@ -350,5 +461,76 @@ mod tests {
         assert_eq!(stream.seek(-3, 2, NO_INTERRUPT), Some(5));
         assert_eq!(stream.read(&mut buffer, NO_INTERRUPT), Some(3));
         assert_eq!(buffer, [11, 22, 33]);
+    }
+
+    #[test]
+    fn retries_the_same_chunk_before_ffmpeg_can_advance() {
+        let url = url(
+            &format!("https://yumiwatch-media.localhost{RESOURCE}"),
+            "m3u8",
+        )
+        .unwrap();
+        let (scoped, transport) = PlaybackTransport::track(&url).unwrap();
+        let stream = Stream::from_url(scoped.to_str().unwrap()).unwrap();
+        let mut requests = Vec::new();
+        let chunk = stream
+            .recover_chunk(NO_INTERRUPT, |revalidate| {
+                requests.push(revalidate);
+                if revalidate {
+                    Chunk::from_response(0, Response::new(vec![1, 2, 3]))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(requests, [false, true]);
+        assert_eq!(chunk.data, [1, 2, 3]);
+        assert!(!transport.failed());
+    }
+
+    #[test]
+    fn exhausted_segment_stops_only_its_own_player() {
+        let url = url(
+            &format!("https://yumiwatch-media.localhost{RESOURCE}"),
+            "m3u8",
+        )
+        .unwrap();
+        let (scoped, transport) = PlaybackTransport::track(&url).unwrap();
+        let (other, other_transport) = PlaybackTransport::track(&url).unwrap();
+        let scoped = scoped.to_str().unwrap();
+        let original = Stream::from_url(scoped).unwrap();
+        let prefix = scoped.rsplit_once('/').unwrap().0;
+        let mut next = Stream::from_url(&format!("{prefix}/{}", "b".repeat(32))).unwrap();
+        next.chunk = Chunk::from_response(0, Response::new(vec![4, 5, 6]));
+        let mut requests = Vec::new();
+        assert!(original
+            .recover_chunk(NO_INTERRUPT, |retry| {
+                requests.push(retry);
+                None
+            })
+            .is_none());
+        assert_eq!(requests, [false, true]);
+        assert!(transport.failed());
+        assert!(!other_transport.failed());
+        assert_eq!(next.read(&mut [0; 3], NO_INTERRUPT), None);
+        assert!(!Stream::from_url(other.to_str().unwrap())
+            .unwrap()
+            .stopped(NO_INTERRUPT));
+        assert!(!Stream::from_url(url.to_str().unwrap())
+            .unwrap()
+            .stopped(NO_INTERRUPT));
+        let host = scoped
+            .strip_suffix(".m3u8")
+            .unwrap()
+            .strip_suffix(RESOURCE)
+            .unwrap();
+        assert!(Stream::from_url(&format!(
+            "{host}/media/{}/{}",
+            "c".repeat(32),
+            "b".repeat(32)
+        ))
+        .is_none());
+        drop(transport);
+        assert!(Stream::from_url(scoped).is_none());
     }
 }

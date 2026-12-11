@@ -7,7 +7,9 @@ import { useCachedImage } from '~/hooks/useCachedImage';
 import { isDesktopMedia } from '~/lib/desktop';
 import { interfaceSettings } from '~/lib/interface-settings';
 import { bindPlaybackRate, setPlaybackRate } from '~/lib/playback-rate';
-import { playbackSettings } from '~/lib/playback-settings';
+import { PLAYBACK_EVENT, playbackSettings } from '~/lib/playback-settings';
+import { isTvMode } from '~/lib/tv-mode';
+import { supportsWebUpscaling, upscaleVideo } from '~/lib/web-upscale';
 import { trackWatchFrames } from '~/lib/watch-frames';
 import type { Stream, StreamCaption } from '~/lib/streams';
 
@@ -76,6 +78,7 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
   onPending,
 }) => {
   const cachedPoster = useCachedImage(poster);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const callbacks = useRef({ start, onReady, onError, onSkips, onPending, frameKey, active });
 
   callbacks.current = { start, onReady, onError, onSkips, onPending, frameKey, active };
@@ -194,7 +197,10 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
     for (const event of readyEvents) element.addEventListener(event, ready);
     element.addEventListener('error', failed);
     {
-      const startupTimeout = stream.fallback ? STREAM_STARTUP_TIMEOUT_MS : STREAM_LOAD_TIMEOUT_MS;
+      const startupTimeout =
+        callbacks.current.active && stream.fallback
+          ? STREAM_STARTUP_TIMEOUT_MS
+          : STREAM_LOAD_TIMEOUT_MS;
       const checkStartup = () => {
         if (disposed || notified || reportedFailure) return;
         if (navigator.onLine === false) {
@@ -379,30 +385,57 @@ export const StreamMedia: FC<TStreamMediaProps> = ({
     };
   }, [stream.url, caption?.url, provider]);
 
+  useEffect(() => {
+    if (!active || isTvMode() || !supportsWebUpscaling()) return;
+    const element = video.current!;
+    let stop: (() => void) | undefined;
+    let last = '';
+    const update = () => {
+      const { webUpscale, upscaleSharpness } = playbackSettings();
+      const key = `${webUpscale}:${upscaleSharpness}`;
+      if (key === last) return;
+      last = key;
+      stop?.();
+      stop =
+        webUpscale || upscaleSharpness !== 'off'
+          ? upscaleVideo(element, canvas.current!, webUpscale, upscaleSharpness)
+          : undefined;
+    };
+    update();
+    window.addEventListener(PLAYBACK_EVENT, update);
+    return () => {
+      window.removeEventListener(PLAYBACK_EVENT, update);
+      stop?.();
+    };
+  }, [active, stream.url, caption?.url, video]);
+
   // CVH's MP4 CDN rejects Origin instead of implementing CORS. Native media
   // needs no CORS mode; setting it here makes an otherwise playable URL fail.
   return (
-    <video
-      ref={video}
-      class={`stream-layer ${active ? 'is-active' : 'is-standby'}`}
-      data-active={active}
-      aria-hidden={!active}
-      crossOrigin={stream.type === 'mp4' ? undefined : 'anonymous'}
-      playsInline
-      preload="auto"
-      poster={cachedPoster || undefined}
-      aria-label={active ? title : undefined}
-    >
-      {caption && native && (
-        <track
-          key={caption.url}
-          kind="subtitles"
-          src={caption.url}
-          srcLang={caption.language}
-          label={caption.label}
-          default
-        />
-      )}
-    </video>
+    <>
+      <video
+        ref={video}
+        class={`stream-layer ${active ? 'is-active' : 'is-standby'}`}
+        data-active={active}
+        aria-hidden={!active}
+        crossOrigin={stream.type === 'mp4' ? undefined : 'anonymous'}
+        playsInline
+        preload="auto"
+        poster={cachedPoster || undefined}
+        aria-label={active ? title : undefined}
+      >
+        {caption && native && (
+          <track
+            key={caption.url}
+            kind="subtitles"
+            src={caption.url}
+            srcLang={caption.language}
+            label={caption.label}
+            default
+          />
+        )}
+      </video>
+      {!isTvMode() && <canvas ref={canvas} class="stream-upscale" aria-hidden="true" hidden />}
+    </>
   );
 };

@@ -27,6 +27,9 @@ mod session;
 mod shutdown;
 mod skips;
 mod updates;
+#[cfg(any(desktop, target_os = "android"))]
+#[path = "native_video/upscale.rs"]
+mod upscale;
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
@@ -38,15 +41,26 @@ struct DesktopInfo {
     platform: &'static str,
     #[cfg(target_os = "android")]
     native_mpv: bool,
+    #[cfg(target_os = "android")]
+    phone_insets: Option<[i32; 4]>,
 }
 
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 fn desktop_info() -> DesktopInfo {
     DesktopInfo {
         platform: std::env::consts::OS,
-        #[cfg(target_os = "android")]
-        native_mpv: native_video::available(),
     }
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn desktop_info(window: tauri::WebviewWindow) -> Result<DesktopInfo, ()> {
+    Ok(DesktopInfo {
+        platform: std::env::consts::OS,
+        native_mpv: native_video::available(),
+        phone_insets: native_video::phone_insets(&window).await,
+    })
 }
 
 fn cursor_visibility(window: &tauri::Window, visible: bool) -> Result<(), String> {

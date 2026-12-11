@@ -6,8 +6,15 @@ on:
         type: boolean
         default: false
       mobile:
+        description: Build Android phone packages
         type: boolean
         default: true
+      ios:
+        type: boolean
+        default: true
+      ios_sign:
+        type: boolean
+        default: false
       android_tv:
         type: boolean
         default: false
@@ -187,7 +194,6 @@ jobs:
       - name: Require application token for release
         if: inputs.release
         run: node scripts/check-application-token.mjs
-      - run: npm run init:android
       - name: Restore Android signing key
         if: inputs.release
         env:
@@ -218,7 +224,9 @@ jobs:
         run: node scripts/collect-release.mjs android src-tauri/gen/android/app/build/outputs
       - name: Build signed Android TV APKs
         if: inputs.android_tv
-        run: npm run build:android:tv
+        run: |
+          rm -rf src-tauri/gen/android/app/build/outputs
+          npm run build:android:tv
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -241,7 +249,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/yummywatch.jks"
 
   ios:
-    if: inputs.mobile
+    if: inputs.ios
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -269,6 +277,7 @@ jobs:
           command -v xcodegen || brew install xcodegen
           command -v pod || brew install cocoapods
       - run: npm run init:ios
+        if: ${{ !inputs.release }}
       - name: Build simulator app
         if: ${{ !inputs.release }}
         run: npm run build:ios -- --ci --target aarch64-sim --no-sign -- --locked
@@ -280,8 +289,14 @@ jobs:
           test -n "$APP"
           mkdir -p ios-output
           ditto -c -k --keepParent "$APP" ios-output/YummyWatch-simulator.zip
-      - name: Build signed iOS IPA
+      - name: Build and collect unsigned iOS IPA
         if: inputs.release
+        run: |
+          npm run build:ios:unsigned
+          cd release-assets
+          shasum -a 256 ./*-iOS-unsigned.ipa > ios-unsigned-SHA256SUMS.txt
+      - name: Build signed iOS IPA
+        if: inputs.release && inputs.ios_sign
         env:
           IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
@@ -300,8 +315,8 @@ jobs:
         if: inputs.release
         run: node scripts/check-application-token.mjs dist
       - name: Collect signed IPA
-        if: inputs.release
-        run: node scripts/collect-release.mjs ios src-tauri/gen/apple/build
+        if: inputs.release && inputs.ios_sign
+        run: node scripts/collect-release.mjs ios src-tauri/gen/apple/build/arm64
       - uses: actions/upload-artifact@v4
         with:
           name: installers-ios

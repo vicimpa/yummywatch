@@ -1,7 +1,7 @@
 import type { FunctionalComponent as FC, JSX } from 'preact';
 import { useCallback } from 'preact/hooks';
 
-import { usesMacNativePlayback } from '~/lib/native-playback';
+import { usesMacNativePlayback, usesNativePlayback } from '~/lib/native-playback';
 import {
   PLAYBACK_QUALITIES,
   PLAYBACK_UPSCALERS,
@@ -9,6 +9,8 @@ import {
   savePlaybackSettings,
   usePlaybackSettings,
 } from '~/lib/playback-settings';
+import { isTvMode } from '~/lib/tv-mode';
+import { supportsWebUpscaling } from '~/lib/web-upscale';
 
 import { Dropdown, Field, Icon, SettingsCard, Toggle } from '~/ui';
 
@@ -17,21 +19,30 @@ const saveUpscale = (value: string) => {
   if (mode) savePlaybackSettings({ upscale: mode.value });
 };
 
-export const VideoUpscaleSetting: FC = () => {
-  const { upscale, upscaleSharpness } = usePlaybackSettings();
+const webUpscalers = [PLAYBACK_UPSCALERS[0], { value: 'bicubic', label: 'Бикубический' }];
 
+export const VideoUpscaleSetting: FC<{ inSettings?: boolean }> = ({ inSettings }) => {
+  const { upscale, webUpscale, upscaleSharpness } = usePlaybackSettings();
+  const native = usesNativePlayback();
+  if (isTvMode() || (!native && !supportsWebUpscaling())) return null;
+
+  const className = inSettings ? 'settings-choice' : 'video-setting-field video-upscale-setting';
   return (
     <>
-      <label class="video-setting-field video-upscale-setting">
+      <label class={className}>
         <span>Апскейл</span>
         <Dropdown
           aria-label="Апскейл видео"
-          value={upscale}
-          onChange={saveUpscale}
-          options={PLAYBACK_UPSCALERS}
+          value={native ? upscale : webUpscale ? 'bicubic' : 'default'}
+          onChange={
+            native
+              ? saveUpscale
+              : value => savePlaybackSettings({ webUpscale: value === 'bicubic' })
+          }
+          options={native ? PLAYBACK_UPSCALERS : webUpscalers}
         />
       </label>
-      <label class="video-setting-field video-upscale-setting">
+      <label class={className}>
         <span>Резкость контуров</span>
         <Dropdown
           aria-label="Резкость контуров"
@@ -43,6 +54,9 @@ export const VideoUpscaleSetting: FC = () => {
           options={UPSCALE_SHARPNESS}
         />
       </label>
+      {inSettings && !native && (
+        <p class="fine-print">Апскейл и резкость доступны для совместимых видеопотоков.</p>
+      )}
     </>
   );
 };
@@ -105,7 +119,7 @@ export const PlaybackSettingsCard: FC = () => {
   return (
     <SettingsCard
       title="Наш плеер"
-      description="Экран просмотра занимает только плеер. Озвучки, серии и комментарии доступны в его боковых панелях. Оригинальные плееры источников можно открыть со страницы аниме."
+      description="Качество, обработка изображения и автоматические действия."
       icon={<Icon name="play" size={25} />}
     >
       <Field class="settings-choice" label="Предпочитаемое качество">
@@ -122,16 +136,8 @@ export const PlaybackSettingsCard: FC = () => {
           }))}
         />
       </Field>
-      {usesMacNativePlayback() && (
-        <Field class="settings-choice" label="Апскейл видео">
-          <Dropdown
-            aria-label="Апскейл видео"
-            value={settings.upscale}
-            onChange={saveUpscale}
-            options={[...PLAYBACK_UPSCALERS]}
-          />
-        </Field>
-      )}
+      <VideoUpscaleSetting inSettings />
+      <AutoSkipSettings />
       <AutoPictureInPictureSetting />
     </SettingsCard>
   );

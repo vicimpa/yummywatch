@@ -1,5 +1,5 @@
 import type { FunctionalComponent as FC } from 'preact';
-import { useCallback, useLayoutEffect, useRef } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 
 import { useAccountSync } from '~/hooks/useAccountSync';
 import { useAppEnvironment } from '~/hooks/useAppEnvironment';
@@ -12,6 +12,7 @@ import { useYummyRealtime } from '~/hooks/useYummyRealtime';
 import { useHash, useSession, useVisualViewport } from '~/lib/hooks';
 import { isDesktopWindow } from '~/lib/desktop';
 import { isTvMode } from '~/lib/tv-mode';
+import { installPhoneTabSwipe } from '~/lib/phone-navigation';
 import { usesMacNativePlayback } from '~/lib/native-playback';
 
 import { InterfaceEffects } from '~/components/InterfaceEffects';
@@ -48,6 +49,11 @@ const titles: Partial<Record<string, string>> = {
 export const App: FC = () => {
   const path = useHash();
   const [route, query = ''] = path.split('?');
+  const app = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (app.current) return installPhoneTabSwipe(app.current);
+  }, []);
 
   useAppDiscordPresence(path);
   useYummyRealtime();
@@ -84,7 +90,7 @@ export const App: FC = () => {
     isDesktopWindow() &&
     ['macos', 'windows'].includes(document.documentElement.dataset.desktop || '');
   const session = useSession();
-  const online = useAppEnvironment();
+  const online = useAppEnvironment(path);
   const installation = useInstallation();
   const update = useAppUpdate();
   const releaseUpdate = useReleaseUpdate();
@@ -106,7 +112,7 @@ export const App: FC = () => {
   );
 
   return (
-    <div class={`media-app ${watching ? 'is-playback' : ''}`}>
+    <div ref={app} class={`media-app ${watching ? 'is-playback' : ''}`}>
       <WindowChrome watching={watching} />
       <WindowCursor />
       <InterfaceEffects path={path} onBack={goBack} />

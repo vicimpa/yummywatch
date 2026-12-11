@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 
-import { focusTarget, keyboardTargets } from './keyboard-navigation';
+import { focusTarget, keyboardTargets, textEditor } from './keyboard-navigation';
 
 export function navigateGallery(event: JSX.TargetedKeyboardEvent<HTMLElement>) {
   if (
@@ -9,6 +9,7 @@ export function navigateGallery(event: JSX.TargetedKeyboardEvent<HTMLElement>) {
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
+    textEditor(event.target) ||
     !['Home', 'End'].includes(event.key)
   )
     return;

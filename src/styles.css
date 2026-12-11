@@ -1,4 +1,8 @@
 :root {
+  --safe-area-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
+  --safe-area-right: max(env(safe-area-inset-right, 0px), var(--android-inset-right, 0px));
+  --safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+  --safe-area-left: max(env(safe-area-inset-left, 0px), var(--android-inset-left, 0px));
   font-family: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', sans-serif;
   color: #eeeef0;
   background: #141518;
@@ -2000,7 +2004,7 @@ h1 {
   }
   .topbar {
     height: 73px;
-    padding: env(safe-area-inset-top, 0px) 20px 0;
+    padding: var(--safe-area-top) 20px 0;
     border-bottom: 1px solid #292a30;
     gap: 10px;
   }
@@ -2265,7 +2269,7 @@ h1 {
     display: flex;
   }
   .footer {
-    padding: 20px 20px calc(96px + env(safe-area-inset-bottom, 0px));
+    padding: 20px 20px calc(96px + var(--safe-area-bottom));
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
@@ -2290,7 +2294,7 @@ h1 {
     border-top: 1px solid #303138;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    padding: 9px 8px calc(9px + env(safe-area-inset-bottom, 0px));
+    padding: 9px 8px calc(9px + var(--safe-area-bottom));
   }
   .bottom-nav > a {
     display: flex;
@@ -2446,7 +2450,7 @@ h1 {
   }
   .toast {
     left: 50%;
-    bottom: calc(85px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(85px + var(--safe-area-bottom));
     width: max-content;
     max-width: calc(100% - 32px);
     font-size: 11px;
@@ -2959,7 +2963,7 @@ h1 {
 /* Keep mobile controls readable and prevent iOS from zooming focused fields. */
 @media (max-width: 760px) {
   .topbar {
-    height: calc(73px + env(safe-area-inset-top, 0px));
+    height: calc(73px + var(--safe-area-top));
   }
   input,
   .catalog-search input,

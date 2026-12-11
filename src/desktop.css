@@ -121,9 +121,6 @@ html[data-desktop] .media-scroll-content {
 html[data-desktop='macos'] .media-scroll-content {
   padding-top: 32px;
 }
-html[data-desktop] .media-menu-trigger {
-  top: calc(16px + var(--window-inset, 0px));
-}
 html[data-desktop] .is-watching {
   top: 0;
 }
@@ -213,10 +210,10 @@ html[data-desktop='macos'][data-interface-style='contrast'] .gallery-feature {
     padding-top: 0;
   }
   html[data-desktop-fullscreen='true'] {
-    --phone-top: calc(92px + env(safe-area-inset-top, 0px));
+    --phone-top: calc(92px + var(--safe-area-top));
   }
   html[data-desktop-fullscreen='true'] .phone-header {
-    padding-top: calc(32px + env(safe-area-inset-top, 0px));
+    padding-top: calc(32px + var(--safe-area-top));
   }
   html[data-desktop-fullscreen='true'] .media-app:not(.is-playback) .media-scroll-content {
     padding-top: 110px;

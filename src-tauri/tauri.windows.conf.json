@@ -5,6 +5,7 @@
   },
   "bundle": {
     "resources": {
+      "src/native_video/shaders/": "upscaling/",
       "native-libs/windows/libmpv-2.dll": "libmpv/libmpv-2.dll",
       "native-libs/windows/LICENSE.LGPL": "libmpv/LICENSE.LGPL",
       "native-libs/windows/SOURCE.txt": "libmpv/SOURCE.txt"

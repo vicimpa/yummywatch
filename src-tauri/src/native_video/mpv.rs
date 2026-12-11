@@ -1,3 +1,4 @@
+use crate::upscale::UpscaleOptions;
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
     ptr::{self, NonNull},
@@ -101,14 +102,39 @@ pub(super) fn android_api() -> Result<&'static Api, String> {
         .map_err(Clone::clone)
 }
 
+const STRING: c_int = 1;
 const FLAG: c_int = 3;
 const INT64: c_int = 4;
 const DOUBLE: c_int = 5;
+const NODE: c_int = 6;
+const NODE_ARRAY: c_int = 7;
 const OPTION_NOT_FOUND: c_int = -5;
 const EVENT_NONE: c_int = 0;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const END_FILE_ERROR: c_int = 4;
+
+// libmpv copies input nodes before returning from mpv_set_property_async.
+#[repr(C)]
+union NodeValue {
+    string: *const c_char,
+    list: *const NodeList,
+    int64: i64,
+    double: f64,
+}
+
+#[repr(C)]
+struct Node {
+    value: NodeValue,
+    format: c_int,
+}
+
+#[repr(C)]
+struct NodeList {
+    count: c_int,
+    values: *const Node,
+    keys: *const *const c_char,
+}
 
 #[repr(C)]
 struct Event {
@@ -208,6 +234,7 @@ impl Player {
         silent: bool,
         #[cfg(target_os = "android")] output: AndroidOutput,
         #[cfg(not(target_os = "android"))] output: DesktopOutput,
+        upscale: Option<&UpscaleOptions>,
     ) -> Result<Self, String> {
         let handle = NonNull::new(unsafe { (api.mpv_create)() })
             .ok_or("Не удалось создать плеер libmpv.")?;
@@ -321,6 +348,9 @@ impl Player {
             #[cfg(target_os = "windows")]
             DesktopOutput::Window(_) => (),
         }
+        if let Some(upscale) = upscale {
+            player.set_upscale(upscale);
+        }
         if !player.command(&[c"loadfile", url]) {
             return Err("Не удалось открыть поток в libmpv.".into());
         }
@@ -401,6 +431,33 @@ impl Player {
                 ptr::from_mut(&mut value).cast(),
             );
         }
+    }
+
+    pub(super) fn set_upscale(&self, options: &UpscaleOptions) {
+        let paths: Vec<_> = [&options.shader, &options.sharpen]
+            .into_iter()
+            .flatten()
+            .map(|path| Node {
+                value: NodeValue {
+                    string: path.as_ptr(),
+                },
+                format: STRING,
+            })
+            .collect();
+        let list = NodeList {
+            count: paths.len() as c_int,
+            values: paths.as_ptr(),
+            keys: ptr::null(),
+        };
+        self.set(c"options/scale", STRING, options.scale.as_ptr());
+        self.set(
+            c"options/glsl-shaders",
+            NODE,
+            Node {
+                value: NodeValue { list: &list },
+                format: NODE_ARRAY,
+            },
+        );
     }
 
     fn number(&self, name: &CStr) -> f64 {

@@ -117,6 +117,7 @@ pub(super) async fn connect(application_id: &str) -> Result<Connection, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::discord::APP_ICON;
     use tokio::time::{timeout, Duration};
 
     fn pair() -> (Connection, Connection) {
@@ -126,10 +127,11 @@ mod tests {
 
     fn activity() -> Activity {
         serde_json::from_value(json!({
+            "type": 0,
             "details": "Монолог фармацевта",
             "state": "Серия 2 · Воспроизводится",
             "animeUrl": "https://ru.yummyani.me/catalog/item/monolog-farmatsevta",
-            "largeImage": "https://static.yani.tv/poster.webp",
+            "poster": "https://static.yani.tv/poster.webp",
             "timestamps": { "start": 1000, "end": 2000 }
         }))
         .unwrap()
@@ -155,7 +157,7 @@ mod tests {
             assert_eq!(command["cmd"], "SET_ACTIVITY");
             assert_eq!(command["args"]["pid"], std::process::id());
             let activity = &command["args"]["activity"];
-            assert_eq!(activity["type"], 3);
+            assert_eq!(activity["type"], 0);
             assert_eq!(activity["status_display_type"], 2);
             assert_eq!(activity["name"], "YummyWatch");
             assert_eq!(activity["details"], "Монолог фармацевта");
@@ -166,6 +168,7 @@ mod tests {
                 activity["assets"]["large_image"],
                 "https://static.yani.tv/poster.webp"
             );
+            assert_eq!(activity["assets"]["small_image"], APP_ICON);
 
             server.write_frame(3, &json!({ "ping": 42 })).await.unwrap();
             assert_eq!(
@@ -267,7 +270,8 @@ mod tests {
         assert_eq!(payload["status_display_type"], 2);
         assert_eq!(payload["details"], "Ищет «One Piece»");
         assert_eq!(payload["buttons"].as_array().unwrap().len(), 1);
-        assert!(payload["assets"]["large_image"].is_string());
+        assert_eq!(payload["assets"]["large_image"], APP_ICON);
+        assert!(payload["assets"].get("small_image").is_none());
         assert!(payload.get("timestamps").is_none());
     }
 

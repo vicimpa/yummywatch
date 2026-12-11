@@ -15,6 +15,7 @@
     ]
   },
   "bundle": {
+    "resources": { "src/native_video/shaders/": "upscaling/" },
     "linux": {
       "appimage": { "bundleMediaFramework": true },
       "deb": {

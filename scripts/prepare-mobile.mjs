@@ -1,8 +1,9 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const platform = process.argv[2];
+const television = process.argv.includes('--tv');
 
 if (!['android', 'ios'].includes(platform))
   throw new Error('Usage: node scripts/prepare-mobile.mjs android|ios');
@@ -16,8 +17,25 @@ const result = spawnSync(
 );
 
 if (result.status !== 0) process.exit(result.status ?? 1);
-if (platform === 'android') {
+if (platform === 'ios') {
+  const icons = new URL('../src-tauri/icons/ios/', import.meta.url);
+  const appIcons = new URL(
+    '../src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/',
+    import.meta.url
+  );
+  const { images } = JSON.parse(await readFile(new URL('Contents.json', appIcons), 'utf8'));
+
+  for (const { filename } of images) {
+    if (filename) await copyFile(new URL(filename, icons), new URL(filename, appIcons));
+  }
+} else {
   const app = new URL('../src-tauri/gen/android/app/', import.meta.url);
+  const shaders = new URL('src/main/assets/upscaling/', app);
+  if (television) await rm(shaders, { recursive: true, force: true });
+  else
+    await cp(new URL('../src-tauri/src/native_video/shaders/', import.meta.url), shaders, {
+      recursive: true,
+    });
   const file = new URL('build.gradle.kts', app);
   let source = await readFile(file, 'utf8');
 

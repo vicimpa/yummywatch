@@ -1,5 +1,9 @@
 // Real Rust resolver + media transport + video decoding, without a web server.
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { webkit, chromium } from 'playwright';
@@ -9,7 +13,11 @@ const binary = new URL(
   `../src-tauri/target/debug/examples/media_probe${process.platform === 'win32' ? '.exe' : ''}`,
   import.meta.url
 );
-const probe = spawn(fileURLToPath(binary), [], { stdio: ['pipe', 'pipe', 'inherit'] });
+const cache =
+  process.env.MEDIA_CACHE === '1' ? await mkdtemp(join(tmpdir(), 'yumiwatch-media-probe-')) : null;
+const probe = spawn(fileURLToPath(binary), cache ? [cache] : [], {
+  stdio: ['pipe', 'pipe', 'inherit'],
+});
 let sequence = 0;
 const pending = new Map();
 const lines = createInterface({ input: probe.stdout });
@@ -75,6 +83,7 @@ try {
 
     try {
       const result = await call('resolve', {
+        animeId: Number(id),
         candidates: group.map(video => ({
           url: video.iframe_url,
           videoId: video.video_id,
@@ -326,7 +335,10 @@ try {
   assert.equal(failures.length, 0, `Failed sources: ${failures.join(', ')}`);
 } finally {
   await browser?.close();
+  const stopped = probe.exitCode === null && probe.signalCode === null && once(probe, 'exit');
   probe.stdin.end();
   probe.kill();
   lines.close();
+  if (stopped) await stopped;
+  if (cache) await rm(cache, { recursive: true, force: true });
 }

@@ -59,7 +59,8 @@ export function NativeStreamMedia(props: Props) {
       callbacks.current.onError(new Error(message));
     };
 
-    const startupTimeout = stream.fallback ? STREAM_STARTUP_TIMEOUT_MS : STREAM_LOAD_TIMEOUT_MS;
+    const startupTimeout =
+      active && stream.fallback ? STREAM_STARTUP_TIMEOUT_MS : STREAM_LOAD_TIMEOUT_MS;
     const checkStartup = () => {
       if (!stream.offline && navigator.onLine === false)
         timer = setTimeout(checkStartup, startupTimeout);

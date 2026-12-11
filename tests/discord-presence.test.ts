@@ -37,10 +37,11 @@ describe('Discord playback presence', () => {
       const { presence, send, playing } = setup();
       presence.update({ ...playing, playing: false, reason });
       expect(send).toHaveBeenLastCalledWith({
+        type: 0,
         details: `${anime.title} (AniLibria)`,
         state: 'Серия 2 · Загрузка',
         animeUrl: `https://ru.yummyani.me/catalog/item/${anime.anime_url}`,
-        largeImage: 'https://static.yani.tv/poster.webp',
+        poster: 'https://static.yani.tv/poster.webp',
       });
       vi.advanceTimersByTime(PAUSE_TIMEOUT);
       presence.refresh();
@@ -72,10 +73,11 @@ describe('Discord playback presence', () => {
 
     presence.update({ ...playing, playbackRate: 2 });
     expect(send).toHaveBeenLastCalledWith({
+      type: 0,
       details: `${anime.title} (AniLibria)`,
       state: 'Серия 2 · Воспроизводится',
       animeUrl: `https://ru.yummyani.me/catalog/item/${anime.anime_url}`,
-      largeImage: 'https://static.yani.tv/poster.webp',
+      poster: 'https://static.yani.tv/poster.webp',
       timestamps: { start: 950, end: 1650 },
     });
 
@@ -107,6 +109,7 @@ describe('Discord playback presence', () => {
 
     presence.update(playing);
     presence.update({ ...playing, playing: false, reason: 'pause' });
+    expect(send.mock.lastCall?.[0].type).toBe(0);
     expect(send.mock.lastCall?.[0].state).toBe('Серия 2 · На паузе');
     expect(send.mock.lastCall?.[0]).not.toHaveProperty('timestamps');
 
